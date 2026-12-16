@@ -704,12 +704,34 @@ async function mapQuotesWithRealLines(rows, customersMap, productsMap) {
   return results;
 }
 
-function mapOpportunities(rows, customersMap) {
-  return rows.map((r, idx) => {
-    const custCode = stripHtml(r['Cari Kodu'] || r['Cari'] || '');
-    const custName = stripHtml(r['Cari Adı'] || r['Cari Ünvanı'] || custCode);
-    const cust = custCode ? ensureCustomer(customersMap, custCode, custName) : null;
-    const code = stripHtml(r['Fırsat Kodu'] || r['Kod'] || r['_kod'] || `FRS-PK-${idx + 1}`);
+async function getOpportunityDetail(firsatId) {
+  if (!firsatId) return null;
+  const res = await porkodFetch(`/Firsat/DetayData?firsat_id=${encodeURIComponent(String(firsatId))}`, {
+    headers: {
+      'X-Requested-With': 'XMLHttpRequest',
+      Accept: 'application/json, text/javascript, */*; q=0.01',
+    },
+  });
+  const json = parsePorkodJson(await res.text());
+  return json.type === 0 && json.data && json.data.rf_id ? json.data : null;
+}
+
+async function mapOpportunities(rows, customersMap) {
+  const norm = (s) => String(s || '').replace(/\s+/g, ' ').replace(/\.+$/, '').trim().toLocaleLowerCase('tr-TR');
+  const byName = new Map();
+  for (const c of customersMap.values()) {
+    const k = norm(c.name);
+    if (k && !byName.has(k)) byName.set(k, c);
+  }
+  return mapWithConcurrency(rows, LINE_FETCH_CONCURRENCY, async (r, idx) => {
+    const detail = r['_id'] ? await getOpportunityDetail(r['_id']).catch(() => null) : null;
+    const explicitCode = stripHtml(detail?.rf_cari || r['Cari Kodu'] || r['_cari_kodu'] || '');
+    const custName = stripHtml(detail?.rf_cari_adi || r['Cari Adı'] || r['Cari Ünvanı'] || r['Cari'] || explicitCode);
+    const matchedByName = !explicitCode && custName ? byName.get(norm(custName)) : undefined;
+    const cust = explicitCode
+      ? ensureCustomer(customersMap, explicitCode, custName)
+      : matchedByName || (custName ? ensureCustomer(customersMap, custName, custName) : null);
+    const code = stripHtml(detail?.rf_kod || r['Fırsat Kodu'] || r['Kod'] || r['_kod'] || `FRS-PK-${idx + 1}`);
     const durumRaw = stripHtml(r['Durum'] || '').toLowerCase();
     const status = durumRaw.includes('kazan')
       ? 'Kazanıldı'
@@ -720,19 +742,20 @@ function mapOpportunities(rows, customersMap) {
           : 'Açık';
     return {
       id: `pk-opp-${r['_id'] || code}`,
+      porkodId: String(detail?.rf_id || r['_id'] || ''),
       code,
-      title: stripHtml(r['Başlık'] || r['Fırsat Başlığı'] || code),
+      title: stripHtml(detail?.rf_baslik || r['Başlık'] || r['Fırsat Başlığı'] || code),
       customerId: cust?.id || '',
       ownerDepartmentId: 'dept-mgmt',
       source: stripHtml(r['Kaynak'] || 'Porkod'),
       sectorGroup: stripHtml(r['Grup'] || r['Sektör'] || ''),
       valueRange: stripHtml(r['Değer'] || '10.000 - 25.000 USD'),
       estimatedAmountTRY: 0,
-      ownerName: stripHtml(r['Sorumlu Personel'] || r['Oluşturan Personel'] || ''),
-      projectCode: stripHtml(r['Proje'] || ''),
+      ownerName: stripHtml(detail?.rf_sorumlu_adi || r['Sorumlu Personel'] || r['Oluşturan Personel'] || ''),
+      projectCode: stripHtml(detail?.rf_proje || r['Proje'] || ''),
       status,
       createdAt: parseDateAny(r['Oluşturma Tarihi'] || r['Başlangıç Tarihi'] || '') || new Date().toISOString().slice(0, 10),
-      notes: stripHtml(r['Açıklama'] || ''),
+      notes: stripHtml(detail?.rf_aciklama || r['Açıklama'] || ''),
     };
   });
 }
@@ -1228,6 +1251,17 @@ async function saveCommercialNotes(kind, body, seri, sira) {
   return actionResult(parsed);
 }
 
+async function resolvePorkodCustomerCode(rawCodeOrName) {
+  const raw = stripHtml(rawCodeOrName || '');
+  if (!raw) return '';
+  if (!raw.includes(' ') && /^(M\d|\d{3}\.)/i.test(raw)) return raw;
+  const cleaned = raw.replace(/\s+\.$/, '').trim();
+  const res = await queryDataBox('CARI_L_CARI_LISTESI', [['cari_kod', null], ['cari_unvan1', null]], 10, cleaned).catch(() => ({ data: [] }));
+  const row = (res.data || [])[0];
+  const foundCode = stripHtml(row?.['Cari Kodu'] || row?.['_cari_kod'] || row?.['Kod'] || '');
+  return foundCode || raw;
+}
+
 async function buildQuoteHeaderForm(body) {
   const { token, firmaId } = await getFormMeta('/Erp/TeklifVerilen/Liste');
   const hasReference = Boolean(body.sira);
@@ -1238,7 +1272,7 @@ async function buildQuoteHeaderForm(body) {
   if (hasReference && !detail) {
     throw new Error('Güncellenecek Porkod teklifi bulunamadı; yeni kayıt oluşturulmadı.');
   }
-  const customerCode = stripHtml(body.customerCode || detail?.tkl_cari || '');
+  const customerCode = await resolvePorkodCustomerCode(body.customerCode || detail?.tkl_cari || '');
   if (!customerCode) throw new Error('Porkod cari kodu gerekli.');
   const addressNo =
     stripHtml(body.addressNo || '') ||
@@ -1304,7 +1338,8 @@ async function buildQuoteHeaderForm(body) {
     'tkl_sorumluluk_merkezi',
     stripHtml(body.responsibilityCenter || detail?.tkl_sorumluluk_merkezi || 'N01')
   );
-  form.set('tkl_firsat', stripHtml(body.opportunityRef || detail?.tkl_firsat || '0'));
+  const oppNumericRef = /^\d+$/.test(stripHtml(body.opportunityRef || '')) ? stripHtml(body.opportunityRef) : '';
+  form.set('tkl_firsat', oppNumericRef || stripHtml(detail?.tkl_firsat || '0'));
   form.set('tkl_sorumlu', sorumlu);
   form.set('tkl_kapatma_nedeni', kapatma);
   return form;
@@ -1317,7 +1352,7 @@ async function buildOrderHeaderForm(body) {
   if (hasReference && !detail) {
     throw new Error('Güncellenecek Porkod siparişi bulunamadı; yeni kayıt oluşturulmadı.');
   }
-  const customerCode = stripHtml(body.customerCode || detail?.sip_cari || '');
+  const customerCode = await resolvePorkodCustomerCode(body.customerCode || detail?.sip_cari || '');
   if (!customerCode) throw new Error('Porkod cari kodu gerekli.');
   const addressNo =
     stripHtml(body.addressNo || '') ||
@@ -1780,11 +1815,12 @@ const server = http.createServer(async (req, res) => {
       if (!body.title || !body.customerCode) {
         return sendJson(res, 400, { ok: false, error: 'title ve customerCode gerekli.' });
       }
+      const resolvedCustomerCode = await resolvePorkodCustomerCode(body.customerCode);
       const page = '/Firsat/Liste';
       const [{ token }, addrRows, yetkiliRows, personelRows, degerRows, grupRows] = await Promise.all([
         getFormMeta(page),
-        querySelect('FIRSAT_A_CARI_ADRES_ARA', [['cari_kod', String(body.customerCode)]], 10).catch(() => []),
-        querySelect('FIRSAT_A_CARI_YETKILI_ARA', [['cari_kod', String(body.customerCode)]], 10).catch(() => []),
+        querySelect('FIRSAT_A_CARI_ADRES_ARA', [['cari_kod', resolvedCustomerCode]], 10).catch(() => []),
+        querySelect('FIRSAT_A_CARI_YETKILI_ARA', [['cari_kod', resolvedCustomerCode]], 10).catch(() => []),
         querySelect('FIRSAT_A_CARI_PERSONEL_ARA', [], 500).catch(() => []),
         querySelect('FIRSAT_A_DEGER', [], 20).catch(() => []),
         querySelect('FIRSAT_A_GRUP', [], 50).catch(() => []),
@@ -1798,7 +1834,7 @@ const server = http.createServer(async (req, res) => {
       const resolvedYetkili =
         stripHtml(body.contactCode || '') ||
         (yetkiliRows[0]?.Kod ? String(yetkiliRows[0].Kod) : '') ||
-        (await resolveCariYetkili(String(body.customerCode), 'FIRSAT_A_CARI_YETKILI_ARA'));
+        (await resolveCariYetkili(resolvedCustomerCode, 'FIRSAT_A_CARI_YETKILI_ARA'));
 
       const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
       const matchedPersonel = personelRows.find(
@@ -1843,7 +1879,7 @@ const server = http.createServer(async (req, res) => {
       form.set('__RequestVerificationToken', token);
       form.set('rf_id', String(body.porkodId || '0'));
       form.set('rf_kod', String(body.code || ''));
-      form.set('rf_cari', String(body.customerCode || ''));
+      form.set('rf_cari', resolvedCustomerCode);
       form.set('rf_cari_adres', resolvedAddrNo);
       form.set('rf_cari_yetkili', resolvedYetkili);
       form.set('rf_kaynak', resolvedKaynak);
@@ -2462,12 +2498,12 @@ const server = http.createServer(async (req, res) => {
         productsMap.set(p.sku, p);
       }
 
-      const [quotes, orders] = await Promise.all([
+      const [quotes, orders, opportunities] = await Promise.all([
         mapQuotesWithRealLines(quoteRes.data || [], customersMap, productsMap),
         mapOrdersWithRealLines(orderRes.data || [], customersMap, productsMap),
+        mapOpportunities((oppRes && oppRes.data) || [], customersMap),
       ]);
       const startups = mapStartups(tsRes.data || [], customersMap);
-      const opportunities = mapOpportunities((oppRes && oppRes.data) || [], customersMap);
 
       const customers = Array.from(customersMap.values());
       const products = Array.from(productsMap.values());
