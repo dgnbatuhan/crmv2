@@ -2,16 +2,31 @@ import { Department, Role, User } from '../types/crm';
 import { getModulePermission } from './permissions';
 
 export const PREPARATION_DEPARTMENT_ID = 'dept-ops';
+const PREPARATION_DEPARTMENT_IDS = new Set([
+  PREPARATION_DEPARTMENT_ID,
+  'dept-logistics',
+  'dept-warehouse',
+  'dept-service',
+]);
 
 export function getPreparationTeamMembers(users: User[], roles: Role[]): User[] {
   const opsMembers = users.filter((user) => {
     const role = roles.find((item) => item.id === user.roleId);
     return (
-      (user.departmentId === PREPARATION_DEPARTMENT_ID || user.departmentId === 'dept-logistics') &&
+      PREPARATION_DEPARTMENT_IDS.has(user.departmentId) &&
       getModulePermission(role, 'preparation').edit
     );
   });
-  return opsMembers.sort((a, b) => a.name.localeCompare(b.name, 'tr'));
+  if (opsMembers.length > 0) {
+    return opsMembers.sort((a, b) => a.name.localeCompare(b.name, 'tr'));
+  }
+  // Fallback: any active user whose role has preparation.edit permission
+  return users
+    .filter((user) => {
+      const role = roles.find((item) => item.id === user.roleId);
+      return getModulePermission(role, 'preparation').edit;
+    })
+    .sort((a, b) => a.name.localeCompare(b.name, 'tr'));
 }
 
 export function getPreparationTeamLead(
@@ -25,7 +40,7 @@ export function getPreparationTeamLead(
     return getModulePermission(role, 'preparation').approve;
   });
   const departmentLeadId = departments.find(
-    (department) => department.id === PREPARATION_DEPARTMENT_ID
+    (department) => PREPARATION_DEPARTMENT_IDS.has(department.id) && department.supervisorUserId
   )?.supervisorUserId;
 
   return (
@@ -42,10 +57,11 @@ export function canManagePreparationAssignment(
   teamLeadUserId?: string
 ): boolean {
   if (!getModulePermission(activeRole, 'preparation').approve) return false;
-  if (activeUser.departmentId === 'dept-exec') return true;
+  if (activeUser.departmentId === 'dept-exec' || activeUser.departmentId === 'dept-mgmt') {
+    return true;
+  }
   if (!teamLeadUserId || teamLeadUserId === activeUser.id) return true;
-  // When simulating or acting as an Operations / Preparation supervisor role in dept-ops
-  if (activeUser.departmentId === PREPARATION_DEPARTMENT_ID && activeUser.isSupervisor) {
+  if (PREPARATION_DEPARTMENT_IDS.has(activeUser.departmentId) && activeUser.isSupervisor) {
     return true;
   }
   return false;
