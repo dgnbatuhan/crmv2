@@ -2130,22 +2130,30 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     },
 
     addOpportunity: async (opp) => {
-      setState((prev) => ({
-        ...prev,
-        opportunities: [
-          { ...opp, ownerDepartmentId: opp.ownerDepartmentId || activeUser.departmentId },
-          ...prev.opportunities,
-        ],
-        auditLogs: [
-          buildLog(
-            'Fırsatlar',
-            'Yeni Fırsat',
-            opp.code,
-            `"${opp.title}" (${opp.sectorGroup} • ${opp.valueRange}) oluşturuldu.`
-          ),
-          ...prev.auditLogs,
-        ],
-      }));
+      let added = false;
+      setState((prev) => {
+        if (prev.opportunities.some((o) => o.id === opp.id || o.code === opp.code)) {
+          return prev;
+        }
+        added = true;
+        return {
+          ...prev,
+          opportunities: [
+            { ...opp, ownerDepartmentId: opp.ownerDepartmentId || activeUser.departmentId },
+            ...prev.opportunities,
+          ],
+          auditLogs: [
+            buildLog(
+              'Fırsatlar',
+              'Yeni Fırsat',
+              opp.code,
+              `"${opp.title}" (${opp.sectorGroup} • ${opp.valueRange}) oluşturuldu.`
+            ),
+            ...prev.auditLogs,
+          ],
+        };
+      });
+      if (!added) return;
       try {
         await opportunitiesApi.create(opp);
       } catch {
@@ -2154,25 +2162,36 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (systemSettings.porkodWriteEnabled && mikroLiveConnected) {
         const cust = state.customers.find((c) => c.id === opp.customerId);
         if (cust?.code) {
-          fetch('/api/porkod/opportunity/save', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              ...opp,
-              customerCode: cust.code,
-              salesRepCode: cust.salesRepCode || activeUser.salesRepCode || '',
-              responsibilityCenter: cust.responsibilityCenter || '',
-            }),
-          })
-            .then((r) => r.json())
-            .then((res) => {
-              if (!res.ok) {
-                notify('warning', 'Porkod Fırsat Uyarısı', res.error || res.message || 'Porkod fırsatı yazılamadı.');
-              } else {
-                notify('success', 'Porkod Fırsat Aktarıldı', `${opp.code} Porkod (${res.porkodResponse?.data?.rf_kod || res.porkodId || 'ELEK_TEST'}) kaydı oluşturuldu.`);
-              }
-            })
-            .catch(() => {});
+          try {
+            const r = await fetch('/api/porkod/opportunity/save', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                ...opp,
+                customerCode: cust.code,
+                salesRepCode: cust.salesRepCode || activeUser.salesRepCode || '',
+                responsibilityCenter: cust.responsibilityCenter || '',
+              }),
+            });
+            const rawText = await r.text();
+            let res: Record<string, any> = {};
+            try {
+              res = rawText ? JSON.parse(rawText) : {};
+            } catch {
+              res = { ok: false, error: rawText };
+            }
+            if (!res.ok) {
+              notify('warning', 'Porkod Fırsat Uyarısı', res.error || res.message || 'Porkod fırsatı yazılamadı.');
+            } else {
+              notify(
+                'success',
+                'Porkod Fırsat Aktarıldı',
+                `${opp.code} Porkod (${res.porkodResponse?.data?.rf_kod || res.porkodId || 'ELEK_TEST'}) kaydı oluşturuldu.`
+              );
+            }
+          } catch {
+            // ignore network failure
+          }
         }
       }
     },

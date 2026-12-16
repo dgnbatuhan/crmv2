@@ -101,6 +101,7 @@ export const OpportunitiesModule: React.FC<{ onNavigateQuotes?: () => void }> = 
 
   const [selected, setSelected] = useState<Opportunity | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState('');
   const [customerId, setCustomerId] = useState('');
   const [source, setSource] = useState<Opportunity['source'] | ''>('');
@@ -198,8 +199,9 @@ export const OpportunitiesModule: React.FC<{ onNavigateQuotes?: () => void }> = 
     return <AccessDeniedBanner moduleName="Fırsatlar" />;
   }
 
-  const handleCreate = (e: React.FormEvent) => {
+  const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (creating) return;
     if (!title.trim() || !customerId || !sectorGroup || !source) {
       notify('warning', 'Eksik Bilgi', 'Lütfen Fırsat Başlığı, Cari, Sektör Grubu ve Fırsat Kaynağı alanlarını doldurunuz.');
       return;
@@ -208,40 +210,61 @@ export const OpportunitiesModule: React.FC<{ onNavigateQuotes?: () => void }> = 
       notify('warning', 'Değer Aralığı Gerekli', 'Lütfen tahmini USD değer aralığını seçiniz.');
       return;
     }
-    const newCode = generateDocumentNo(
-      'FRS',
-      'FRS',
-      state.opportunities.map((o) => o.code),
-      { pad: 3 }
+    const normalizedTitle = title.trim().toLocaleLowerCase('tr-TR');
+    const duplicateOpp = state.opportunities.find(
+      (o) =>
+        o.customerId === customerId &&
+        o.title.trim().toLocaleLowerCase('tr-TR') === normalizedTitle &&
+        o.status !== 'Kaybedildi' &&
+        o.status !== 'Kazanıldı'
     );
-    const seqTail = newCode.split('-').pop() || String(101 + state.opportunities.length);
-    addOpportunity({
-      id: `opp-${Date.now()}`,
-      code: newCode,
-      title: title.trim(),
-      customerId,
-      ownerDepartmentId: activeUser.departmentId,
-      source,
-      sectorGroup,
-      valueRange: valueRange || '10.000 - 25.000 USD',
-      estimatedAmountTRY: priceAccess !== 'hidden' ? Math.max(0, Number(estimatedAmountTRY) || 0) : 0,
-      ownerName: ownerName || activeUser.name,
-      projectCode: `PRJ-${new Date().getFullYear()}-${seqTail}`,
-      status: 'Açık',
-      createdAt: getLocalTodayISO(),
-      notes: notes.trim(),
-    });
-    notify('success', 'Fırsat Oluşturuldu', `${newCode} kaydı eklendi.`);
-    setTitle('');
-    setCustomerId('');
-    setSectorGroup('');
-    setSource('');
-    setValueRange('');
-    setOwnerName('');
-    setEstimatedAmountTRY(0);
-    setNotes('');
-    setAppliedFilters((prev) => prev || OPP_DEFAULT);
-    setCreateOpen(false);
+    if (duplicateOpp) {
+      notify(
+        'warning',
+        'Mükerrer Fırsat Engellendi',
+        `Bu cari için "${duplicateOpp.title}" başlıklı açık fırsat (${duplicateOpp.code}) zaten mevcut.`
+      );
+      return;
+    }
+    setCreating(true);
+    try {
+      const newCode = generateDocumentNo(
+        'FRS',
+        'FRS',
+        state.opportunities.map((o) => o.code),
+        { pad: 3 }
+      );
+      const seqTail = newCode.split('-').pop() || String(101 + state.opportunities.length);
+      await addOpportunity({
+        id: `opp-${Date.now()}`,
+        code: newCode,
+        title: title.trim(),
+        customerId,
+        ownerDepartmentId: activeUser.departmentId,
+        source,
+        sectorGroup,
+        valueRange: valueRange || '10.000 - 25.000 USD',
+        estimatedAmountTRY: priceAccess !== 'hidden' ? Math.max(0, Number(estimatedAmountTRY) || 0) : 0,
+        ownerName: ownerName || activeUser.name,
+        projectCode: `PRJ-${new Date().getFullYear()}-${seqTail}`,
+        status: 'Açık',
+        createdAt: getLocalTodayISO(),
+        notes: notes.trim(),
+      });
+      notify('success', 'Fırsat Oluşturuldu', `${newCode} kaydı eklendi.`);
+      setTitle('');
+      setCustomerId('');
+      setSectorGroup('');
+      setSource('');
+      setValueRange('');
+      setOwnerName('');
+      setEstimatedAmountTRY(0);
+      setNotes('');
+      setAppliedFilters((prev) => prev || OPP_DEFAULT);
+      setCreateOpen(false);
+    } finally {
+      setCreating(false);
+    }
   };
 
   const proceedToConvert = (opp: Opportunity, cust: NonNullable<ReturnType<typeof state.customers.find>>) => {
@@ -1359,9 +1382,10 @@ export const OpportunitiesModule: React.FC<{ onNavigateQuotes?: () => void }> = 
             </button>
             <button
               type="submit"
-              className="px-4 py-2 rounded-md bg-[#0B1F3A] text-white font-semibold hover:bg-[#143057]"
+              disabled={creating}
+              className="px-4 py-2 rounded-md bg-[#0B1F3A] text-white font-semibold hover:bg-[#143057] disabled:opacity-60"
             >
-              Fırsatı Kaydet
+              {creating ? 'Kaydediliyor...' : 'Fırsatı Kaydet'}
             </button>
           </div>
         </form>
