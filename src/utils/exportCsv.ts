@@ -1,5 +1,6 @@
 /**
- * Exports tabular data as an Excel-compatible UTF-8 BOM CSV file.
+ * Exports tabular data as an Excel-compatible UTF-8 BOM CSV file,
+ * protected against spreadsheet formula injection (=, +, -, @, \t, \r).
  */
 export function exportToCsv(
   filename: string,
@@ -8,7 +9,23 @@ export function exportToCsv(
 ): void {
   const escapeCell = (val: string | number | boolean | null | undefined): string => {
     if (val === null || val === undefined) return '';
-    const str = String(val);
+    if (typeof val === 'number') {
+      return Number.isFinite(val) ? String(val) : '';
+    }
+    if (typeof val === 'boolean') {
+      return val ? 'Evet' : 'Hayır';
+    }
+    let str = String(val);
+    // Prevent CSV Formula Injection while keeping genuine plain numbers untouched
+    const trimmed = str.trimStart();
+    if (
+      /^[=+\-@]/.test(trimmed) &&
+      !/^[+-]?\d+([.,]\d+)?(\s*(TL|USD|EUR|GBP|%|Adet))?$/i.test(trimmed)
+    ) {
+      str = `'${str}`;
+    } else if (/^[\t\r]/.test(str)) {
+      str = `'${str}`;
+    }
     if (/[;"\n\r,]/.test(str)) {
       return `"${str.replace(/"/g, '""')}"`;
     }

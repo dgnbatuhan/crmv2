@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { ArrowRight, Cpu, FileSpreadsheet, MapPin, Plus, Printer, Truck } from 'lucide-react';
 import { useCRM } from '../../context/CRMContext';
 import { ShipmentRecord, ShipmentStatus } from '../../types/crm';
-import { calcLineTotals } from '../../utils/permissions';
+import { calcLineTotals, resolveItemRateTRY } from '../../utils/permissions';
 import {
   AccessDeniedBanner,
   Modal,
@@ -17,17 +17,26 @@ import { PrintTemplateModal, PrintTemplatePayload } from '../ui/PrintTemplateMod
 import { ModuleKpiStrip } from '../ui/ModuleKpiStrip';
 import { exportToCsv } from '../../utils/exportCsv';
 import { MIKRO_WAREHOUSES, MikroWarehouse } from '../../services/mikroErpAdapter';
-import { getLastMonthDateRange } from '../../utils/dateRange';
+import {
+  addLocalDaysISO,
+  addLocalYearsISO,
+  getLastMonthDateRange,
+  getLocalTodayISO,
+} from '../../utils/dateRange';
+import { generateDocumentNo } from '../../utils/documentNumbers';
 
 export const ShipmentModule: React.FC<{ onNavigateStartup?: () => void }> = ({
   onNavigateStartup,
 }) => {
   const {
     state,
+    activeUser,
     activeCompany,
     hasModulePerm,
+    canViewDept,
     fieldAccess,
     formatAmount,
+    notify,
     addShipment,
     updateShipment,
     addStartup,
@@ -85,7 +94,7 @@ export const ShipmentModule: React.FC<{ onNavigateStartup?: () => void }> = ({
       type: 'select',
       options: [
         { value: '', label: 'Tümü' },
-        { value: 'Hazırlanıyor', label: 'Hazırlanıyor' },
+        { value: 'Sevk Bekliyor', label: 'Sevk Bekliyor' },
         { value: 'Yolda', label: 'Yolda' },
         { value: 'Teslim Edildi', label: 'Teslim Edildi' },
       ],
@@ -94,8 +103,11 @@ export const ShipmentModule: React.FC<{ onNavigateStartup?: () => void }> = ({
   const [draftFilters, setDraftFilters] = useState<Record<string, string>>(SHIP_DEFAULT);
   const [appliedFilters, setAppliedFilters] = useState<Record<string, string> | null>(null);
 
+  const scopedShipments = state.shipments.filter((s) =>
+    canViewDept(s.ownerDepartmentId)
+  );
   const filteredShipments = appliedFilters
-    ? state.shipments.filter((s) => {
+    ? scopedShipments.filter((s) => {
         const cust = state.customers.find((c) => c.id === s.customerId);
         const addr = cust?.addresses.find((a) => a.id === s.shippingAddressId);
         if (appliedFilters.startDate && s.dispatchDate < appliedFilters.startDate) return false;
@@ -149,7 +161,7 @@ export const ShipmentModule: React.FC<{ onNavigateStartup?: () => void }> = ({
       ...ship,
       status,
       deliveredDate:
-        status === 'Teslim Edildi' ? new Date().toISOString().slice(0, 10) : ship.deliveredDate,
+        status === 'Teslim Edildi' ? getLocalTodayISO() : ship.deliveredDate,
     };
     updateShipment(updated);
     setSelected(updated);
@@ -157,37 +169,60 @@ export const ShipmentModule: React.FC<{ onNavigateStartup?: () => void }> = ({
 
   const handleCreateStartup = (ship: ShipmentRecord) => {
     if (!startupPerm.create) return;
-    const nextNo = 21 + state.startups.length;
+    const existingStartup = state.startups.find((st) => st.shipmentId === ship.id);
+    if (existingStartup) {
+      notify(
+        'warning',
+        'Startup Kaydı Zaten Mevcut',
+        `${ship.shipmentNo} için ${existingStartup.startupNo} numaralı iş emri zaten açılmış.`
+      );
+      return;
+    }
     const serials = ship.items.flatMap((i) => i.serialNumbers);
-    const today = new Date();
-    const warrantyEnd = new Date(today);
-    warrantyEnd.setFullYear(warrantyEnd.getFullYear() + 2);
+    const todayISO = getLocalTodayISO();
+    const warrantyEndISO = addLocalYearsISO(2, todayISO);
+    const startupNo = generateDocumentNo(
+      systemSettings.seriesPrefixes.startup,
+      'TS',
+      state.startups.map((s) => s.startupNo),
+      { pad: 3 }
+    );
+    const serviceEngineer =
+      state.users.find(
+        (u) => u.departmentId === 'dept-service' && !u.isSupervisor
+      ) ??
+      state.users.find((u) => u.departmentId === 'dept-service') ??
+      activeUser;
 
     addStartup({
       id: `stp-${Date.now()}`,
-      startupNo: `STP-2026-0${nextNo}`,
+      startupNo,
+      serviceType: 'DEVREYE ALMA',
       shipmentId: ship.id,
+      requestSource: 'İç Operasyon',
       serviceMovement: 'Yerinde Teknik Servis',
       customerId: ship.customerId,
       shippingAddressId: ship.shippingAddressId,
       ownerDepartmentId: 'dept-service',
-      engineerName: 'Caner Öztürk',
-      commissionDate: today.toISOString().slice(0, 10),
-      warrantyEndDate: warrantyEnd.toISOString().slice(0, 10),
+      engineerName: serviceEngineer.name,
+      commissionDate: todayISO,
+      warrantyEndDate: warrantyEndISO,
       status: 'Planlandı',
       serialNumbers: serials,
+      measurementsAvailable: false,
       measurements: {
-        inputVoltageV: 400,
-        outputVoltageV: 230,
-        frequencyHz: 50.0,
+        inputVoltageV: 0,
+        outputVoltageV: 0,
+        frequencyHz: 0,
         loadPercent: 0,
-        batteryVoltageV: 216,
-        ambientTempC: 21,
-        groundingOk: true,
+        batteryVoltageV: 0,
+        ambientTempC: 0,
+        groundingOk: false,
       },
       customerSignatory: '',
       notes: `${ship.shipmentNo} sevkiyatı teslim alındı, devreye alma planlandı.`,
     });
+    notify('success', 'Startup İş Emri Açıldı', `${startupNo} (${serviceEngineer.name}) oluşturuldu.`);
     setSelected(null);
     onNavigateStartup?.();
   };
@@ -199,28 +234,42 @@ export const ShipmentModule: React.FC<{ onNavigateStartup?: () => void }> = ({
     setSelected(updated);
   };
 
-  const handleCreateInvoiceFromShipment = (ship: ShipmentRecord) => {
+  const handleCreateInvoiceFromShipment = async (ship: ShipmentRecord) => {
     if (!invPerm.create) return;
+    const existingInvoice = state.invoices.find(
+      (inv) => inv.sourceType === 'Sevkiyat' && inv.sourceRef === ship.shipmentNo
+    );
+    if (existingInvoice) {
+      notify(
+        'warning',
+        'Fatura Zaten Mevcut',
+        `${ship.shipmentNo} için ${existingInvoice.invoiceNo} numaralı fatura zaten oluşturulmuş.`
+      );
+      return;
+    }
     const cust = state.customers.find((c) => c.id === ship.customerId);
-    const totals = calcLineTotals(ship.items);
-    const today = new Date();
-    const due = new Date(today);
-    due.setDate(due.getDate() + (systemSettings.defaultPaymentDays || 30));
-    const prefix = systemSettings.seriesPrefixes.invoice || 'TME';
-    const invNo = `${prefix}2026${String(100 + state.invoices.length).padStart(5, '0')}`;
-    addInvoice({
+    const totals = calcLineTotals(ship.items, systemSettings.exchangeRates);
+    const issueDate = getLocalTodayISO();
+    const dueDate = addLocalDaysISO(systemSettings.defaultPaymentDays || 30, issueDate);
+    const invNo = generateDocumentNo(
+      systemSettings.seriesPrefixes.invoice,
+      'TME',
+      state.invoices.map((i) => i.invoiceNo),
+      { pad: 6, compact: true }
+    );
+    const res = await addInvoice({
       id: `inv-${Date.now()}`,
       invoiceNo: invNo,
       invoiceType: 'Toptan',
       eInvoice: true,
       eInvoiceType: cust?.eInvoiceType ?? 'Ticari Fatura',
-      responsibilityCenter: cust?.responsibilityCenter ?? 'SATIS',
+      responsibilityCenter: cust?.responsibilityCenter ?? 'N01 - NORMAL SATIŞ',
       sourceType: 'Sevkiyat',
       sourceRef: ship.shipmentNo,
       customerId: ship.customerId,
       ownerDepartmentId: 'dept-finance',
-      issueDate: today.toISOString().slice(0, 10),
-      dueDate: due.toISOString().slice(0, 10),
+      issueDate,
+      dueDate,
       status: 'Taslak',
       subTotal: totals.subTotal,
       discountTotal: totals.discountTotal,
@@ -229,35 +278,58 @@ export const ShipmentModule: React.FC<{ onNavigateStartup?: () => void }> = ({
       paidAmount: 0,
       notes: `${ship.shipmentNo} / İrsaliye ${ship.waybillNo} üzerinden oluşturuldu.`,
     });
+    if (!res.ok) {
+      notify('warning', 'Fatura Oluşturulamadı', res.message);
+      return;
+    }
     addTimelineEntry({
       entityId: ship.id,
       type: 'system',
       content: `${invNo} taslak faturası sevkiyattan oluşturuldu.`,
     });
-    window.alert(`${invNo} taslak faturası oluşturuldu ve Fatura & Tahsilat modülüne eklendi.`);
+    notify('success', 'Fatura Oluşturuldu', `${invNo} Fatura & Tahsilat modülüne eklendi.`);
   };
 
   const handleCreateShipment = (e: React.FormEvent) => {
     e.preventDefault();
     const prod = state.products.find((p) => p.id === newProductId);
     if (!prod || !newCust || !newWarehouse) {
-      window.alert('Lütfen Cari, Ürün ve Çıkış Deposu alanlarını seçiniz.');
+      notify('warning', 'Eksik Bilgi', 'Lütfen Cari, Ürün ve Çıkış Deposu alanlarını seçiniz.');
       return;
     }
-    const prefix = systemSettings.seriesPrefixes.shipment || 'SVK';
-    const seq = 31 + state.shipments.length;
+    const avail = prod.warehouseStock[newWarehouse] ?? prod.stockQty ?? 0;
+    if (avail < newQty) {
+      notify(
+        'error',
+        'Yetersiz Depo Stoğu',
+        `${prod.sku} için ${newWarehouse} stoğu yetersiz (Mevcut: ${avail}, İstenen: ${newQty}).`
+      );
+      return;
+    }
+    const shipmentNo = generateDocumentNo(
+      systemSettings.seriesPrefixes.shipment,
+      'SVK',
+      state.shipments.map((s) => s.shipmentNo),
+      { pad: 3 }
+    );
+    const waybillNo = generateDocumentNo(
+      'IRS',
+      'IRS',
+      state.shipments.map((s) => s.waybillNo),
+      { pad: 6, compact: true }
+    );
     const newShip: ShipmentRecord = {
       id: `ship-${Date.now()}`,
-      shipmentNo: `${prefix}-2026-0${seq}`,
-      waybillNo: `IRS2026000${450 + state.shipments.length}`,
+      shipmentNo,
+      waybillNo,
       sourceWarehouse: newWarehouse,
       shipmentType: 'Normal',
       customerId: newCust.id,
       shippingAddressId: newAddressId || newCust.addresses[0]?.id || '',
-      ownerDepartmentId: 'dept-ops',
+      ownerDepartmentId: activeUser.departmentId || 'dept-logistics',
       carrier: newCarrier,
       vehiclePlate: newPlate,
-      dispatchDate: new Date().toISOString().slice(0, 10),
+      dispatchDate: getLocalTodayISO(),
       status: 'Sevk Bekliyor',
       items: [
         {
@@ -266,16 +338,17 @@ export const ShipmentModule: React.FC<{ onNavigateStartup?: () => void }> = ({
           quantity: newQty,
           unitPrice: prod.listPrice,
           discountPercent: 0,
-          vatRate: prod.vatRate,
+          vatRate: prod.vatRate || systemSettings.defaultVatRate,
           serialNumbers: Array.from(
             { length: newQty },
-            (_, idx) => `${prod.sku.replace(/[^A-Z0-9]/gi, '').slice(0, 8)}-2612-00${idx + 1}`
+            (_, idx) => `${prod.sku.replace(/[^A-Z0-9]/gi, '').slice(0, 8)}-${new Date().getFullYear().toString().slice(-2)}-${String(100 + idx)}`
           ),
         },
       ],
       notes: newNotes,
     };
     addShipment(newShip);
+    notify('success', 'Sevkiyat Oluşturuldu', `${shipmentNo} kaydı eklendi.`);
     setCreateOpen(false);
     setNewNotes('');
     setAppliedFilters((prev) => prev ?? { ...draftFilters });
@@ -369,8 +442,8 @@ export const ShipmentModule: React.FC<{ onNavigateStartup?: () => void }> = ({
               s.waybillNo,
               state.customers.find((c) => c.id === s.customerId)?.name ?? '',
               s.sourceWarehouse,
-              s.carrier,
-              s.vehiclePlate,
+              addrAccess === 'hidden' ? '•••' : s.carrier,
+              addrAccess === 'hidden' ? '•••' : s.vehiclePlate,
               s.dispatchDate,
               s.deliveredDate ?? '',
               s.status,
@@ -638,7 +711,13 @@ export const ShipmentModule: React.FC<{ onNavigateStartup?: () => void }> = ({
                     <tbody className="divide-y divide-slate-100">
                       {selected.items.map((it) => {
                         const prod = state.products.find((p) => p.id === it.productId);
-                        const lineNet = it.quantity * it.unitPrice * (1 - it.discountPercent / 100);
+                        const rate = resolveItemRateTRY(it, systemSettings.exchangeRates);
+                        const lineNetTRY =
+                          it.quantity *
+                          it.unitPrice *
+                          rate *
+                          (1 - it.discountPercent / 100) *
+                          (1 - (it.discount2Percent ?? 0) / 100);
                         return (
                           <tr key={it.id}>
                             <td className="py-2 px-3">
@@ -672,7 +751,7 @@ export const ShipmentModule: React.FC<{ onNavigateStartup?: () => void }> = ({
                             </td>
                             {priceAccess !== 'hidden' && (
                               <td className="py-2 px-3 text-right font-semibold tabular-nums whitespace-nowrap">
-                                {formatAmount(lineNet)}
+                                {formatAmount(lineNetTRY)}
                               </td>
                             )}
                           </tr>
@@ -753,7 +832,7 @@ export const ShipmentModule: React.FC<{ onNavigateStartup?: () => void }> = ({
           <div>
             <label className="block font-medium text-slate-700 mb-1">Cari Seçimi *</label>
             <CustomerLookup
-              customers={state.customers}
+              customers={state.customers.filter((c) => canViewDept(c.ownerDepartmentId))}
               value={newCustomerId}
               onChange={(cid) => {
                 setNewCustomerId(cid);
@@ -802,6 +881,7 @@ export const ShipmentModule: React.FC<{ onNavigateStartup?: () => void }> = ({
                 products={state.products}
                 value={newProductId}
                 onChange={setNewProductId}
+                priceAccess={priceAccess}
               />
             </div>
             <div>

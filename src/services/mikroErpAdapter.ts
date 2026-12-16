@@ -1,4 +1,4 @@
-export type CurrencyCode = 'TRY' | 'USD' | 'EUR';
+export type CurrencyCode = 'TRY' | 'USD' | 'EUR' | 'GBP';
 
 export interface MikroCompany {
   id: string;
@@ -13,6 +13,7 @@ export interface ExchangeRates {
   TRY: number;
   USD: number;
   EUR: number;
+  GBP?: number;
   updatedAt: string;
 }
 
@@ -55,7 +56,8 @@ export const DEFAULT_EXCHANGE_RATES: ExchangeRates = {
   TRY: 1,
   USD: 35.4,
   EUR: 38.2,
-  updatedAt: '01.12.2026 14:30 (TCMB / Mikro)',
+  GBP: 44.8,
+  updatedAt: '15.12.2026 14:30 (TCMB / Mikro)',
 };
 
 export const MIKRO_WAREHOUSES: MikroWarehouse[] = [
@@ -67,6 +69,15 @@ export const MIKRO_WAREHOUSES: MikroWarehouse[] = [
   'KONSİNYE',
 ];
 
+export const WAREHOUSE_TO_PORKOD_CODE: Record<MikroWarehouse, string> = {
+  'Merkez Depo': '1',
+  'ÜRÜN HAZIRLIK': '2',
+  'TEKNİK SERVİS DEPO': '3',
+  'YEDEK PARÇA DEPO': '4',
+  'ÜRETİM': '5',
+  'KONSİNYE': '6',
+};
+
 export const RESPONSIBILITY_CENTERS = [
   { code: 'N01', name: 'N01 - NORMAL SATIŞ' },
   { code: 'S01', name: 'S.01 - İHRACAT' },
@@ -74,12 +85,27 @@ export const RESPONSIBILITY_CENTERS = [
   { code: 'GES', name: 'GES - GÜNEŞ ENERJİSİ PROJELERİ' },
 ];
 
+export function resolveCurrencyRate(
+  currency: CurrencyCode | undefined,
+  rates?: Partial<Record<'TRY' | 'USD' | 'EUR' | 'GBP', number>>
+): number {
+  if (!currency || currency === 'TRY') return 1;
+  const candidate = rates?.[currency];
+  if (candidate && Number.isFinite(candidate) && candidate > 0) return candidate;
+  if (currency === 'USD') return DEFAULT_EXCHANGE_RATES.USD;
+  if (currency === 'EUR') return DEFAULT_EXCHANGE_RATES.EUR;
+  if (currency === 'GBP') return DEFAULT_EXCHANGE_RATES.GBP ?? 44.8;
+  return 1;
+}
+
 export function formatMoney(
   amountTRY: number,
   currency: CurrencyCode = 'TRY',
   rates: ExchangeRates = DEFAULT_EXCHANGE_RATES
 ): string {
-  const converted = currency === 'TRY' ? amountTRY : amountTRY / rates[currency];
+  const safeTRY = Number.isFinite(amountTRY) ? amountTRY : 0;
+  const divisor = resolveCurrencyRate(currency, rates);
+  const converted = currency === 'TRY' ? safeTRY : safeTRY / divisor;
   return new Intl.NumberFormat('tr-TR', {
     style: 'currency',
     currency,

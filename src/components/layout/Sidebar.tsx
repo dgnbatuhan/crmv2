@@ -20,6 +20,7 @@ import {
   Package,
   Settings,
   ShieldCheck,
+  ShieldAlert,
   ShoppingCart,
   Target,
   Truck,
@@ -106,6 +107,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { id: 'audit', label: 'Sistem İşlem Kayıtları', desc: 'Kullanıcı işlem geçmişi', icon: History },
       { id: 'org', label: 'Kullanıcı ve Yetkiler', desc: 'Departman, rol ve yetki ayarları', icon: Network },
       { id: 'settings', label: 'Sistem Ayarları', desc: 'Kurlar, özel alanlar ve şablonlar', icon: Settings },
+      { id: 'agent-monitor', label: 'Ajan Monitörü', desc: '10 otomatik sistem ajanı ve sağlık denetimi', icon: ShieldAlert },
     ],
   },
 ];

@@ -19,7 +19,7 @@ type ApprovalItem = {
 };
 
 export const ApprovalsModule: React.FC = () => {
-  const { state, hasModulePerm, canViewDept, fieldAccess, formatAmount, decideApproval } = useCRM();
+  const { state, systemSettings, hasModulePerm, canViewDept, fieldAccess, formatAmount, decideApproval } = useCRM();
   const permission = hasModulePerm('approvals');
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [message, setMessage] = useState('');
@@ -38,7 +38,7 @@ export const ApprovalsModule: React.FC = () => {
         reason: quote.approvalReason || 'Manuel teklif onay talebi',
         note: quote.approvalNote,
         history: quote.approvalHistory ?? [],
-        amount: calcLineTotals(quote.items).grandTotal,
+        amount: calcLineTotals(quote.items, systemSettings.exchangeRates).grandTotal,
       })),
     ...state.orders
       .filter((order) => order.status === 'Onay Bekliyor' && canViewDept(order.ownerDepartmentId))
@@ -52,7 +52,7 @@ export const ApprovalsModule: React.FC = () => {
         reason: order.approvalReason || 'Manuel sipariş onay talebi',
         note: order.approvalNote,
         history: order.approvalHistory ?? [],
-        amount: calcLineTotals(order.items).grandTotal,
+        amount: calcLineTotals(order.items, systemSettings.exchangeRates).grandTotal,
       })),
   ], [state.quotes, state.orders, canViewDept]);
 

@@ -11,16 +11,28 @@ const DEFAULT_FILTERS: Record<string, string> = {
 };
 
 export const AuditLogModule: React.FC = () => {
-  const { state, hasModulePerm } = useCRM();
+  const { state, hasModulePerm, canViewDept } = useCRM();
   const [draftFilters, setDraftFilters] = useState<Record<string, string>>(DEFAULT_FILTERS);
   const [appliedFilters, setAppliedFilters] = useState<Record<string, string> | null>(null);
 
   const perm = hasModulePerm('audit');
+  const deptIdByCode = useMemo(
+    () => new Map(state.departments.map((d) => [d.code, d.id])),
+    [state.departments]
+  );
+  const scopedLogs = useMemo(
+    () =>
+      state.auditLogs.filter((l) => {
+        const deptId = deptIdByCode.get(l.departmentCode);
+        return deptId ? canViewDept(deptId) : true;
+      }),
+    [state.auditLogs, deptIdByCode, canViewDept]
+  );
 
   const modules = useMemo(() => {
-    const s = new Set(state.auditLogs.map((l) => l.module));
+    const s = new Set(scopedLogs.map((l) => l.module));
     return Array.from(s);
-  }, [state.auditLogs]);
+  }, [scopedLogs]);
 
   const fields: PorkodFilterField[] = [
     {
@@ -52,7 +64,7 @@ export const AuditLogModule: React.FC = () => {
   const filtered = useMemo(() => {
     if (!appliedFilters) return [];
     const q = appliedFilters.search.trim().toLowerCase();
-    return state.auditLogs.filter((l) => {
+    return scopedLogs.filter((l) => {
       if (appliedFilters.user && l.userName !== appliedFilters.user) return false;
       if (appliedFilters.module && l.module !== appliedFilters.module) return false;
       if (!q) return true;
@@ -63,7 +75,7 @@ export const AuditLogModule: React.FC = () => {
         l.userName.toLowerCase().includes(q)
       );
     });
-  }, [state.auditLogs, appliedFilters]);
+  }, [scopedLogs, appliedFilters]);
 
   if (!perm.view) {
     return <AccessDeniedBanner moduleName="Sistem İşlem Logları" />;

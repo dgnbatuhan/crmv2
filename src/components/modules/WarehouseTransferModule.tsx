@@ -9,11 +9,13 @@ import { UserSelect } from '../ui/UserSelect';
 import { ModuleKpiStrip } from '../ui/ModuleKpiStrip';
 import { FilterIdleState, PorkodFilterBar, PorkodFilterField } from '../ui/PorkodFilterBar';
 import { exportToCsv } from '../../utils/exportCsv';
-import { getLastMonthDateRange } from '../../utils/dateRange';
+import { getLastMonthDateRange, getLocalTodayISO } from '../../utils/dateRange';
+import { generateDocumentNo } from '../../utils/documentNumbers';
 
 export const WarehouseTransferModule: React.FC = () => {
-  const { state, activeUser, hasModulePerm, addWarehouseTransfer } = useCRM();
+  const { state, activeUser, hasModulePerm, fieldAccess, canViewDept, notify, addWarehouseTransfer } = useCRM();
   const perm = hasModulePerm('warehouseTransfer');
+  const priceAccess = fieldAccess('unitPrice');
 
   const [selected, setSelected] = useState<WarehouseTransfer | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
@@ -54,8 +56,11 @@ export const WarehouseTransferModule: React.FC = () => {
   const [draftFilters, setDraftFilters] = useState<Record<string, string>>(WT_DEFAULT);
   const [appliedFilters, setAppliedFilters] = useState<Record<string, string> | null>(null);
 
+  const scopedTransfers = state.warehouseTransfers.filter((tr) =>
+    canViewDept(tr.ownerDepartmentId)
+  );
   const filteredTransfers = appliedFilters
-    ? state.warehouseTransfers.filter((tr) => {
+    ? scopedTransfers.filter((tr) => {
         const prod = state.products.find((p) => p.id === tr.productId);
         if (appliedFilters.startDate && tr.date < appliedFilters.startDate) return false;
         if (appliedFilters.endDate && tr.date > appliedFilters.endDate) return false;
@@ -94,24 +99,32 @@ export const WarehouseTransferModule: React.FC = () => {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!sourceWarehouse || !targetWarehouse || !productId) {
-      window.alert('Lütfen Kaynak Depo, Hedef Depo ve Ürün alanlarını seçiniz.');
+      notify('warning', 'Eksik Bilgi', 'Lütfen Kaynak Depo, Hedef Depo ve Ürün alanlarını seçiniz.');
       return;
     }
-    if (sourceWarehouse === targetWarehouse) {
-      window.alert('Kaynak Depo ve Hedef Depo aynı olamaz.');
-      return;
-    }
-    addWarehouseTransfer({
+    const transferNo = generateDocumentNo(
+      'DAS',
+      'DAS',
+      state.warehouseTransfers.map((t) => t.transferNo),
+      { pad: 3 }
+    );
+    const result = addWarehouseTransfer({
       id: `wt-${Date.now()}`,
-      transferNo: `DAS-2026-0${10 + state.warehouseTransfers.length}`,
-      date: new Date().toISOString().slice(0, 10),
+      transferNo,
+      date: getLocalTodayISO(),
       sourceWarehouse,
       targetWarehouse,
       productId,
       quantity,
       responsibleName: responsibleName || activeUser.name,
+      ownerDepartmentId: activeUser.departmentId,
       notes: notes.trim(),
     });
+    if (!result.ok) {
+      notify('error', 'Transfer Yapılamadı', result.message);
+      return;
+    }
+    notify('success', 'Depo Transferi Tamamlandı', result.message);
     setNotes('');
     setCreateOpen(false);
   };
@@ -364,7 +377,12 @@ export const WarehouseTransferModule: React.FC = () => {
           <div className="grid grid-cols-4 gap-3">
             <div className="col-span-3">
               <label className="block font-medium text-slate-700 mb-1">Ürün / Stok</label>
-              <ProductLookup products={state.products} value={productId} onChange={setProductId} />
+              <ProductLookup
+                products={state.products}
+                value={productId}
+                onChange={setProductId}
+                priceAccess={priceAccess}
+              />
             </div>
             <div>
               <label className="block font-medium text-slate-700 mb-1">Miktar</label>

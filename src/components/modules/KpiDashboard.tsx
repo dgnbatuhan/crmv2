@@ -13,6 +13,7 @@ import {
 } from 'recharts';
 import {
   AlertTriangle,
+  Activity,
   BarChart3,
   Building2,
   CalendarClock,
@@ -21,6 +22,7 @@ import {
   Cpu,
   FileCheck2,
   Package,
+  RefreshCw,
   ShieldCheck,
   ShoppingCart,
   Target,
@@ -30,10 +32,14 @@ import {
   Wallet,
   Warehouse,
   Wrench,
+  Zap,
 } from 'lucide-react';
 import { useCRM } from '../../context/CRMContext';
 import { calcLineTotals, formatCurrencyTRY } from '../../utils/permissions';
 import { MIKRO_WAREHOUSES } from '../../services/mikroErpAdapter';
+import {
+  agentHub,
+} from '../../services/agent-hub';
 import {
   AccessDeniedBanner,
   PageHeader,
@@ -41,7 +47,7 @@ import {
 } from '../ui/CorporateUI';
 import { KpiCardItem, ModuleKpiStrip } from '../ui/ModuleKpiStrip';
 
-type KpiCategoryTab = 'overview' | 'sales' | 'warehouse' | 'service' | 'finance';
+type KpiCategoryTab = 'overview' | 'sales' | 'warehouse' | 'service' | 'finance' | 'agents';
 
 const CHART_COLORS = ['#0B1F3A', '#0056A4', '#0EA5E9', '#10B981', '#F59E0B', '#D9232E', '#6366F1'];
 
@@ -51,8 +57,6 @@ export const KpiDashboard: React.FC = () => {
     hasModulePerm,
     fieldAccess,
     canViewDept,
-    activeDepartment,
-    activeCompany,
     formatAmount,
   } = useCRM();
 
@@ -357,6 +361,39 @@ export const KpiDashboard: React.FC = () => {
     };
   }, [state.invoices, state.customers]);
 
+  // --- AGENT / SELF-HEALING METRICS ---
+  const agentMetrics = useMemo(() => {
+    const configs = agentHub.getAllConfigs();
+    const results = agentHub.getResults();
+    const findings = agentHub.getFindings();
+
+    const runningAgents = configs.filter((c) => agentHub.isAgentRunning(c.id)).length;
+    const criticalFindings = findings.filter((f) => f.severity === 'critical' && !f.fixed).length;
+    const warningFindings = findings.filter((f) => f.severity === 'warning' && !f.fixed).length;
+    const infoFindings = findings.filter((f) => f.severity === 'info' && !f.fixed).length;
+    const fixedFindings = findings.filter((f) => f.fixed).length;
+    const totalFixable = findings.filter((f) => f.autoFixable).length;
+
+    const autoHealedAgents = Array.from(results.values()).filter(
+      (r) => Boolean(r.autoHealed) || Boolean(r.consecutiveFailures)
+    ).length;
+
+    const systemHealth = agentHub.getSystemHealth();
+
+    return {
+      runningAgents,
+      totalAgents: configs.length,
+      criticalFindings,
+      warningFindings,
+      infoFindings,
+      fixedFindings,
+      totalFindings: findings.length,
+      totalFixable,
+      autoHealedAgents,
+      systemHealth,
+    };
+  }, []);
+
   if (!hasModulePerm('kpi').view) {
     return <AccessDeniedBanner moduleName="KPI & Yönetici Paneli" />;
   }
@@ -385,6 +422,7 @@ export const KpiDashboard: React.FC = () => {
     ...(canSeeInvoiceSummary && canSeeCustomerRisk
       ? [{ id: 'finance' as const, label: 'Finans ve Tahsilat', icon: <Wallet className="w-3.5 h-3.5" /> }]
       : []),
+    { id: 'agents' as const, label: 'Sistem Ajanları', icon: <Activity className="w-3.5 h-3.5" /> },
   ];
 
   const overviewCards: KpiCardItem[] = [
@@ -427,6 +465,14 @@ export const KpiDashboard: React.FC = () => {
       sublabel: `${serviceMetrics.activeWarranty} Garantili Cihaz • ${serviceMetrics.waitingParts} Parça Bekleyen`,
       accent: 'emerald',
       icon: <Cpu className="w-4 h-4" />,
+    },
+    {
+      label: 'Sistem Ajanları Durumu',
+      value: `${agentMetrics.runningAgents}/${agentMetrics.totalAgents} Aktif`,
+      badge: agentMetrics.systemHealth.overall === 'healthy' ? 'Sağlıklı' : agentMetrics.systemHealth.overall === 'degraded' ? 'Degradet' : 'Kritik',
+      sublabel: `${agentMetrics.autoHealedAgents} Otomatik İyileştirme • ${agentMetrics.fixedFindings} Düzeltme`,
+      accent: agentMetrics.systemHealth.overall === 'healthy' ? 'emerald' : agentMetrics.systemHealth.overall === 'degraded' ? 'amber' : 'red',
+      icon: <Activity className="w-4 h-4" />,
     },
   ];
 
@@ -1007,6 +1053,182 @@ export const KpiDashboard: React.FC = () => {
                     <strong className="tabular-nums">{s.value} Adet</strong>
                   </div>
                 ))}
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* TAB 6: AGENT / SELF-HEALING MONITORING */}
+      {activeTab === 'agents' && (
+        <>
+          <ModuleKpiStrip
+            items={[
+              {
+                label: 'Aktif Ajan Sayısı',
+                value: `${agentMetrics.runningAgents}/${agentMetrics.totalAgents}`,
+                badge: agentMetrics.systemHealth.overall === 'healthy' ? 'Sistem Sağlıklı' : agentMetrics.systemHealth.overall === 'degraded' ? 'Sistem Degradet' : 'Sistem Kritik',
+                sublabel: `Son kontrol: ${new Date(agentMetrics.systemHealth.lastCheck).toLocaleTimeString('tr-TR')}`,
+                accent: agentMetrics.systemHealth.overall === 'healthy' ? 'emerald' : agentMetrics.systemHealth.overall === 'degraded' ? 'amber' : 'red',
+                icon: <Activity className="w-4 h-4" />,
+              },
+              {
+                label: 'Toplam Tespit Edilen Bulgular',
+                value: `${agentMetrics.totalFindings}`,
+                badge: `${agentMetrics.fixedFindings} Düzeltildi`,
+                sublabel: `Kritik: ${agentMetrics.criticalFindings} • Uyarı: ${agentMetrics.warningFindings} • Bilgi: ${agentMetrics.infoFindings}`,
+                accent: agentMetrics.criticalFindings > 0 ? 'red' : agentMetrics.warningFindings > 0 ? 'amber' : 'blue',
+                icon: <AlertTriangle className="w-4 h-4" />,
+              },
+              {
+                label: 'Otomatik İyileştirme',
+                value: `${agentMetrics.autoHealedAgents} Ajan`,
+                badge: `${agentMetrics.totalFixable} Düzeltilebilir`,
+                sublabel: 'Çökmüş ajanı otomatik yeniden başlatma',
+                accent: 'blue',
+                icon: <RefreshCw className="w-4 h-4" />,
+              },
+              {
+                label: 'Bekleyen Manuel Müdahale',
+                value: `${agentMetrics.criticalFindings + agentMetrics.warningFindings}`,
+                badge: 'Otomatik düzeltilemeyen',
+                sublabel: 'Ajan Monitörü panelinden düzenleyin',
+                accent: agentMetrics.criticalFindings > 0 ? 'red' : 'amber',
+                icon: <Zap className="w-4 h-4" />,
+              },
+            ]}
+          />
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            {/* Agent Status Cards */}
+            <div className="lg:col-span-2 bg-white border border-slate-200 rounded-lg p-5 shadow-2xs">
+              <h3 className="text-sm font-semibold text-slate-900 mb-1">
+                Ajan Durumları
+              </h3>
+              <p className="text-xs text-slate-500 mb-4">
+                Tüm sistem ajanlarının canlılık ve otomatik iyileştirme durumu
+              </p>
+              <div className="divide-y divide-slate-100">
+                {agentHub.getAllConfigs().map((cfg) => {
+                  const result = agentHub.getResults().get(cfg.id);
+                  const st = result?.status || 'idle';
+                  const isRunning = agentHub.isAgentRunning(cfg.id);
+                  const uptime = agentHub.getAgentUptime(cfg.id);
+                  const restarts = agentHub.getAgentRestartCount(cfg.id);
+                  const failures = agentHub.getAgentFailureCount(cfg.id);
+                  const agentFindings = agentHub.getFindings().filter((f) => f.agentId === cfg.id);
+                  const unFixed = agentFindings.filter((f) => !f.fixed);
+                  const color =
+                    st === 'healthy'
+                      ? 'text-emerald-600 bg-emerald-50'
+                      : st === 'warning'
+                      ? 'text-amber-600 bg-amber-50'
+                      : st === 'critical'
+                      ? 'text-red-600 bg-red-50'
+                      : 'text-slate-500 bg-slate-50';
+                  return (
+                    <div key={cfg.id} className="p-3 flex items-center justify-between">
+                      <div className="flex items-center gap-3 flex-1 min-w-0">
+                        <div className={`w-2 h-2 rounded-full ${isRunning ? 'bg-blue-400 animate-pulse' : 'bg-slate-400'}`}></div>
+                        <div className="flex flex-col min-w-0">
+                          <div className="flex items-baseline gap-2">
+                            <span className="font-semibold text-slate-900 text-sm truncate">{cfg.name}</span>
+                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${color}`}>{st}</span>
+                          </div>
+                          <div className="text-[10px] text-slate-500 truncate">{cfg.description}</div>
+                          <div className="text-[10px] text-slate-400 mt-0.5 space-y-1">
+                            {uptime > 0 && <div>Çalışma süresi: ${Math.floor(uptime / 1000)}s</div>}
+                            {restarts > 0 && <div className="text-orange-600">Yeniden başlatma: {restarts}</div>}
+                            {failures > 0 && <div className="text-red-600">Ardışık hata: {failures}</div>}
+                            <div>Bulgu: {unFixed.length} beklemede</div>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          onClick={() => agentHub.runAgentOnce(cfg.id)}
+                          className="p-1.5 rounded-md text-slate-400 hover:bg-slate-200 hover:text-slate-600 transition-colors"
+                          title="Şimdi çalıştır"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => agentHub.restartAgent(cfg.id)}
+                          className="p-1.5 rounded-md text-slate-400 hover:bg-orange-50 hover:text-orange-600 transition-colors"
+                          title="Yeniden başlat"
+                        >
+                          <Activity className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Recent Findings */}
+            <div className="bg-white border border-slate-200 rounded-lg p-5 shadow-2xs">
+              <h3 className="text-sm font-semibold text-slate-900 mb-1">
+                Son Tespit Edilen Bulgular
+              </h3>
+              <p className="text-xs text-slate-500 mb-4">
+                Ajanlar tarafından tespit edilen ve düzeltme bekleyen kayıtlar
+              </p>
+              <div className="divide-y divide-slate-100 max-h-96 overflow-y-auto">
+                {agentHub.getFindings().slice(0, 20).length === 0 ? (
+                  <div className="p-4 text-center text-slate-400 text-sm">
+                    <CheckCircle2 className="w-6 h-6 mx-auto mb-2 opacity-50" />
+                    <div>Bulgu bulunamadı. Sistem temiz.</div>
+                  </div>
+                ) : (
+                  agentHub.getFindings().slice(0, 20).map((f) => {
+                    const sevColor =
+                      f.severity === 'critical'
+                        ? 'text-red-600 bg-red-50'
+                        : f.severity === 'warning'
+                        ? 'text-amber-600 bg-amber-50'
+                        : 'text-blue-600 bg-blue-50';
+                    return (
+                      <div key={f.id} className="p-2.5 flex items-start justify-between">
+                        <div className="flex items-start gap-2 flex-1 min-w-0">
+                          <div className={`w-2 h-2 rounded-full mt-1 ${sevColor.split(' ')[1]}`}></div>
+                          <div className="flex flex-col min-w-0">
+                            <div className="flex items-baseline gap-1">
+                              <span className="font-semibold text-slate-900 text-xs truncate">{f.title}</span>
+                              <span className={`px-1 py-0 rounded text-[10px] font-bold ${sevColor}`}>{f.severity}</span>
+                            </div>
+                            <div className="text-[10px] text-slate-500 mt-0.5">{f.description}</div>
+                            <div className="text-[10px] text-slate-400 mt-1">
+                              {new Date(f.detectedAt).toLocaleString('tr-TR')} • {f.fixed ? 'Düzeltildi' : 'Beklemede'}
+                            </div>
+                          </div>
+                        </div>
+                        {!f.fixed && f.autoFixable && (
+                          <button
+                            onClick={() => agentHub.fixFinding(f.id)}
+                            className="px-2 py-1 rounded-md text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700"
+                            title="Düzelt"
+                          >
+                            <Zap className="w-3 h-3" />
+                          </button>
+                        )}
+                        {f.fixed && (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-700">
+                            Düzeltildi
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+              <div className="mt-3 flex justify-end">
+                <button
+                  onClick={() => agentHub.fixAllFixable()}
+                  className="px-3 py-1.5 rounded-md text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700"
+                >
+                  <Zap className="w-3.5 h-3.5" /> Tümünü Düzelt
+                </button>
               </div>
             </div>
           </div>

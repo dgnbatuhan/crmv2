@@ -5,8 +5,19 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "api:migrate": "npm --prefix server run migrate",
+    "api:seed": "npm --prefix server run seed",
+    "api:start": "npm --prefix server run start",
     "build": "tsc -b && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:api": "npm --prefix server test",
+    "test:all": "npm run test && npm run test:api",
+    "test:ui": "vitest",
+    "lint": "eslint src --ext .ts,.tsx",
+    "lint:fix": "eslint src --ext .ts,.tsx --fix",
+    "format": "prettier --write src/",
+    "format:check": "prettier --check src/"
   },
   "dependencies": {
     "lucide-react": "^0.475.0",
@@ -16,11 +27,26 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.0.9",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.15",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "@typescript-eslint/eslint-plugin": "^8.76.0",
+    "@typescript-eslint/parser": "^8.76.0",
     "@vitejs/plugin-react": "^4.3.4",
+    "@vitest/ui": "^5.1.2",
+    "eslint": "^9.39.5",
+    "eslint-config-prettier": "^10.2.0",
+    "eslint-plugin-prettier": "^5.5.7",
+    "eslint-plugin-react": "^7.37.5",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-tailwindcss": "^4.4.0",
+    "jsdom": "^29.1.1",
+    "prettier": "^3.10.3",
     "tailwindcss": "^4.0.9",
     "typescript": "^5.7.3",
-    "vite": "^6.2.0"
+    "vite": "^6.2.0",
+    "vitest": "^5.1.2"
   }
 }

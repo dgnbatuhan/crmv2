@@ -44,6 +44,7 @@ export const CustomersView: React.FC = () => {
     fieldAccess,
     canViewDept,
     formatAmount,
+    getCustomerOpenOrdersTRY,
     addCustomer,
     updateCustomer,
     searchPorkod,
@@ -75,7 +76,9 @@ export const CustomersView: React.FC = () => {
       options: [
         { value: '', label: 'Tümü (99)' },
         { value: 'Müşteri', label: 'Müşteri' },
-        { value: 'Satıcı', label: 'Satıcı' },
+        { value: 'Bayi', label: 'Bayi' },
+        { value: 'Dağıtıcı', label: 'Dağıtıcı' },
+        { value: 'Son Kullanıcı', label: 'Son Kullanıcı' },
       ],
     },
     { key: 'code', label: 'Cari Kodu', type: 'text', placeholder: 'M1.015624...' },
@@ -89,8 +92,8 @@ export const CustomersView: React.FC = () => {
         { value: '', label: 'Tümü' },
         { value: 'KURUMSAL', label: 'KURUMSAL' },
         { value: 'BAYİ', label: 'BAYİ' },
-        { value: 'KAMU', label: 'KAMU' },
-        { value: 'PERAKENDE', label: 'PERAKENDE' },
+        { value: 'GES', label: 'GES' },
+        { value: 'VERİ MERKEZİ', label: 'VERİ MERKEZİ' },
       ],
     },
     { key: 'sector', label: 'Sektör', type: 'text', placeholder: 'Sektör...' },
@@ -275,9 +278,10 @@ export const CustomersView: React.FC = () => {
   const filtered = useMemo(() => {
     if (!custAppliedFilters) return [];
     const f = custAppliedFilters;
+    const scopedCustomers = state.customers.filter((c) => canViewDept(c.ownerDepartmentId));
     const sourceCustomers = custLiveResultIds
-      ? state.customers.filter((customer) => custLiveResultIds.has(customer.id))
-      : state.customers;
+      ? scopedCustomers.filter((customer) => custLiveResultIds.has(customer.id))
+      : scopedCustomers;
     return sourceCustomers.filter((c) => {
       if (f.connectionType && c.connectionType !== f.connectionType) return false;
       if (f.code && !c.code.toLowerCase().includes(f.code.trim().toLowerCase())) return false;
@@ -302,9 +306,11 @@ export const CustomersView: React.FC = () => {
   }, [state.customers, custAppliedFilters, custLiveResultIds]);
 
   const filteredAddresses = useMemo<LiveAddressRow[]>(() => {
-    if (!addrAppliedFilters) return [];
+    if (!addrAppliedFilters || addrAccess === 'hidden') return [];
     const f = addrAppliedFilters;
-    const localRows: LiveAddressRow[] = state.customers.flatMap((c) =>
+    const localRows: LiveAddressRow[] = state.customers
+      .filter((c) => canViewDept(c.ownerDepartmentId))
+      .flatMap((c) =>
       c.addresses.map((a) => ({
         id: `${c.id}-${a.id}`,
         customerCode: c.code,
@@ -1335,6 +1341,7 @@ export const CustomersView: React.FC = () => {
 
       <CariRiskModal
         customer={riskCustomer}
+        orderBalanceTRY={riskCustomer ? getCustomerOpenOrdersTRY(riskCustomer.id) : 0}
         onClose={() => setRiskCustomer(null)}
         formatAmount={formatAmount}
       />

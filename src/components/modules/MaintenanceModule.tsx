@@ -19,15 +19,21 @@ import { CustomFieldsSection } from '../ui/CustomFieldsSection';
 import { EntityTimelineBox } from '../ui/EntityTimelineBox';
 import { ModuleKpiStrip } from '../ui/ModuleKpiStrip';
 import { exportToCsv } from '../../utils/exportCsv';
+import { addLocalDaysISO, addLocalMonthsISO, getLocalTodayISO } from '../../utils/dateRange';
+import { generateDocumentNo } from '../../utils/documentNumbers';
 
 export const MaintenanceModule: React.FC<{ onNavigateInvoices?: () => void }> = ({
   onNavigateInvoices,
 }) => {
   const {
     state,
+    activeUser,
+    systemSettings,
     hasModulePerm,
+    canViewDept,
     fieldAccess,
     formatAmount,
+    notify,
     addMaintenanceQuote,
     updateMaintenanceQuote,
     addInvoice,
@@ -67,7 +73,7 @@ export const MaintenanceModule: React.FC<{ onNavigateInvoices?: () => void }> = 
       type: 'select',
       options: [
         { value: '', label: 'Tümü' },
-        { value: 'Periyodik Bakım', label: 'Periyodik Bakım' },
+        { value: 'Planlı Bakım', label: 'Planlı Bakım' },
         { value: 'Garanti Uzatma', label: 'Garanti Uzatma' },
         { value: 'Bakım + Garanti Uzatma', label: 'Bakım + Garanti Uzatma' },
       ],
@@ -80,7 +86,7 @@ export const MaintenanceModule: React.FC<{ onNavigateInvoices?: () => void }> = 
       options: [
         { value: '', label: 'Tümü' },
         { value: 'Taslak', label: 'Taslak' },
-        { value: 'Müşteri Onayında', label: 'Müşteri Onayında' },
+        { value: 'Gönderildi', label: 'Gönderildi' },
         { value: 'Onaylandı', label: 'Onaylandı' },
         { value: 'Faturalandı', label: 'Faturalandı' },
       ],
@@ -89,8 +95,10 @@ export const MaintenanceModule: React.FC<{ onNavigateInvoices?: () => void }> = 
   const [draftFilters, setDraftFilters] = useState<Record<string, string>>(MAINT_DEFAULT);
   const [appliedFilters, setAppliedFilters] = useState<Record<string, string> | null>(null);
 
+  const scopedMaint = state.maintenanceQuotes.filter((q) => canViewDept(q.ownerDepartmentId));
+
   const filteredMaint = appliedFilters
-    ? state.maintenanceQuotes.filter((q) => {
+    ? scopedMaint.filter((q) => {
         const cust = state.customers.find((c) => c.id === q.customerId);
         if (
           appliedFilters.quoteNo &&
@@ -127,16 +135,21 @@ export const MaintenanceModule: React.FC<{ onNavigateInvoices?: () => void }> = 
     setSelected(updated);
   };
 
-  const handleConvertToInvoice = (q: MaintenanceQuote) => {
+  const handleConvertToInvoice = async (q: MaintenanceQuote) => {
     if (!invPerm.create) return;
-    const totals = calcLineTotals(q.items);
-    const today = new Date();
-    const due = new Date(today);
-    due.setDate(due.getDate() + 30);
+    const totals = calcLineTotals(q.items, systemSettings.exchangeRates);
+    const issueDate = getLocalTodayISO();
+    const dueDate = addLocalDaysISO(systemSettings.defaultPaymentDays || 30, issueDate);
+    const invNo = generateDocumentNo(
+      systemSettings.seriesPrefixes.invoice,
+      'TME',
+      state.invoices.map((i) => i.invoiceNo),
+      { pad: 6, compact: true }
+    );
 
-    addInvoice({
+    const res = await addInvoice({
       id: `inv-${Date.now()}`,
-      invoiceNo: `TME202600000${6275 + state.invoices.length}`,
+      invoiceNo: invNo,
       invoiceType: 'Hizmet Faturası',
       eInvoice: true,
       eInvoiceType: 'Ticari Fatura',
@@ -145,8 +158,8 @@ export const MaintenanceModule: React.FC<{ onNavigateInvoices?: () => void }> = 
       sourceRef: q.quoteNo,
       customerId: q.customerId,
       ownerDepartmentId: 'dept-finance',
-      issueDate: today.toISOString().slice(0, 10),
-      dueDate: due.toISOString().slice(0, 10),
+      issueDate,
+      dueDate,
       status: 'Taslak',
       subTotal: totals.subTotal,
       discountTotal: totals.discountTotal,
@@ -155,31 +168,40 @@ export const MaintenanceModule: React.FC<{ onNavigateInvoices?: () => void }> = 
       paidAmount: 0,
       notes: `${q.quoteNo} onaylı bakım/garanti uzatma teklifinden otomatik faturalandı.`,
     });
+    if (!res.ok) {
+      notify('warning', 'Fatura Oluşturulamadı', res.message);
+      return;
+    }
     updateMaintenanceQuote({ ...q, status: 'Faturalandı' });
+    notify('success', 'Hizmet Faturası Oluşturuldu', `${invNo} taslak olarak açıldı.`);
     setSelected(null);
     onNavigateInvoices?.();
   };
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
-    const nextNo = 13 + state.maintenanceQuotes.length;
-    const nextMaint = new Date();
-    nextMaint.setMonth(nextMaint.getMonth() + intervalMonths);
-    const validUntil = new Date();
-    validUntil.setDate(validUntil.getDate() + 30);
+    const quoteNo = generateDocumentNo(
+      systemSettings.seriesPrefixes.maintenance,
+      'BKM',
+      state.maintenanceQuotes.map((m) => m.quoteNo),
+      { pad: 3 }
+    );
+    const todayISO = getLocalTodayISO();
+    const nextMaintISO = addLocalMonthsISO(intervalMonths, todayISO);
+    const validUntilISO = addLocalDaysISO(30, todayISO);
 
     addMaintenanceQuote({
       id: `mq-${Date.now()}`,
-      quoteNo: `BKM2026-0${nextNo}`,
+      quoteNo,
       customerId,
-      ownerDepartmentId: 'dept-sales',
+      ownerDepartmentId: activeUser.departmentId || 'dept-service',
       type,
       slaTier: 'Gold',
       autoRenew: true,
       extensionYears,
       maintenanceIntervalMonths: intervalMonths,
-      nextMaintenanceDate: nextMaint.toISOString().slice(0, 10),
-      validUntil: validUntil.toISOString().slice(0, 10),
+      nextMaintenanceDate: nextMaintISO,
+      validUntil: validUntilISO,
       status: 'Taslak',
       items: [
         {
@@ -188,11 +210,12 @@ export const MaintenanceModule: React.FC<{ onNavigateInvoices?: () => void }> = 
           quantity: 1,
           unitPrice: priceAccess === 'edit' ? unitPrice : 48000,
           discountPercent: discountAccess === 'edit' ? discountPercent : 0,
-          vatRate: 20,
+          vatRate: systemSettings.defaultVatRate ?? 20,
         },
       ],
       notes: 'Kurumsal bakım ve garanti uzatma teklifi.',
     });
+    notify('success', 'Bakım Teklifi Oluşturuldu', `${quoteNo} taslak olarak kaydedildi.`);
     setCreateOpen(false);
   };
 
@@ -553,7 +576,7 @@ export const MaintenanceModule: React.FC<{ onNavigateInvoices?: () => void }> = 
                     </RestrictedValue>
                   </div>
                   <div className="flex justify-between text-slate-600">
-                    <span>KDV (%20):</span>
+                    <span>KDV:</span>
                     <RestrictedValue access={priceAccess} compact>
                       <span>{formatCurrencyTRY(totals.vatTotal)}</span>
                     </RestrictedValue>
@@ -629,7 +652,7 @@ export const MaintenanceModule: React.FC<{ onNavigateInvoices?: () => void }> = 
                 onChange={(e) => setCustomerId(e.target.value)}
                 className="w-full border border-slate-300 rounded-md px-3 py-2 bg-white"
               >
-                {state.customers.map((c) => (
+                {state.customers.filter((c) => canViewDept(c.ownerDepartmentId)).map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
                   </option>

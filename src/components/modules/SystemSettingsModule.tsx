@@ -64,6 +64,9 @@ export const SystemSettingsModule: React.FC = () => {
   const perm = hasModulePerm('settings');
   const [tab, setTab] = useState<SettingsTab>('general');
   const [draft, setDraft] = useState<SystemSettings>(systemSettings);
+  React.useEffect(() => {
+    setDraft(systemSettings);
+  }, [systemSettings]);
   const [savedToast, setSavedToast] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
@@ -720,9 +723,40 @@ export const SystemSettingsModule: React.FC = () => {
             </div>
           </div>
 
-          <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-950">
+          <div className="rounded-lg border border-slate-200 bg-white p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h4 className="text-sm font-bold text-slate-900">Porkod ERP Çift Yönlü Yazma (Write-Through)</h4>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Açık olduğunda ve Porkod oturumu bağlıyken tüm teklif ve sipariş kayıt/güncelleme işlemleri ek onay istemeden otomatik olarak Porkod ERP’ye de yazılır. Kapalıyken yalnızca SQLite CRM veritabanına kaydedilir.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  updateSystemSettings({
+                    ...systemSettings,
+                    porkodWriteEnabled: !systemSettings.porkodWriteEnabled,
+                  })
+                }
+                className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-colors ${
+                  systemSettings.porkodWriteEnabled
+                    ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                    : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+                }`}
+              >
+                {systemSettings.porkodWriteEnabled ? 'Aktif (Çift Yönlü Yazma Açık)' : 'Pasif (Yalnızca SQLite CRM)'}
+              </button>
+            </div>
+          </div>
+
+          <div className={`rounded-lg border p-4 ${systemSettings.porkodWriteEnabled && mikroLiveConnected ? 'border-emerald-300 bg-emerald-50 text-emerald-950' : 'border-amber-300 bg-amber-50 text-amber-950'}`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <strong className="text-sm">Kademeli geçiş durumu: Çok kullanıcılı cutover için hazır değil</strong>
+              <strong className="text-sm">
+                {systemSettings.porkodWriteEnabled && mikroLiveConnected
+                  ? 'Çift yönlü senkronizasyon aktif: SQLite CRM + Porkod ERP'
+                  : 'SQLite CRM veritabanı aktif (Porkod yazımı isteğe bağlı)'}
+              </strong>
               <span className={`rounded-full px-2.5 py-1 font-bold ${
                 mikroLiveConnected ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
               }`}>
@@ -730,7 +764,7 @@ export const SystemSettingsModule: React.FC = () => {
               </span>
             </div>
             <p className="mt-2 leading-5">
-              Bu uygulamada CRM verileri tarayıcıdaki localStorage’da tutuluyor; kullanıcı seçici gerçek oturum açma değildir. Bu nedenle farklı kullanıcıların cihazları arasında CRM kayıtları ve okundu durumları paylaşılmaz. Mevcut ERP yazımları yalnızca sunucu tarafındaki ELEK_TEST güvenlik kontrolüyle teklif/sipariş kapsamındadır.
+              Tüm CRM kayıtları merkezi SQLite veritabanında tutulur. Ayarlardan çift yönlü yazma açıldığında teklif ve siparişler eşzamanlı olarak Porkod ERP’ye (ELEK_TEST güvenlik kontrolüyle) aktarılır.
             </p>
             <p className="mt-2 font-semibold">
               Seçili CRM şirketi: {activeCompany.shortName}. Bu seçim Porkod’daki şirket oturumunu değiştirmez.

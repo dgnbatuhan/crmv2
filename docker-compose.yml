@@ -1,0 +1,47 @@
+version: '3.8'
+
+services:
+  crm-api:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    ports:
+      - "4001:4001"
+    environment:
+      - PORT=4001
+      - JWT_SECRET=${JWT_SECRET:-tuncmatik-crm-dev-secret-change-in-production}
+      - JWT_REFRESH_SECRET=${JWT_REFRESH_SECRET:-tuncmatik-crm-dev-refresh-change-in-production}
+    volumes:
+      - ./server/data:/app/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://localhost:4001/api/health', (r) => { process.exit(r.statusCode === 200 ? 0 : 1) })"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  crm-frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "5173:5173"
+    environment:
+      - VITE_API_BASE=/api/crm
+    depends_on:
+      crm-api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  porkod-bridge:
+    build:
+      context: .
+      dockerfile: server/Dockerfile.porkod
+    ports:
+      - "4000:4000"
+    environment:
+      - PORT=4000
+      - PORKOD_BASE_URL=${PORKOD_BASE_URL:-https://server1.porkod.com}
+      - PORKOD_COOKIE=${PORKOD_COOKIE}
+      - DEFAULT_VAT_RATE=20
+    restart: unless-stopped

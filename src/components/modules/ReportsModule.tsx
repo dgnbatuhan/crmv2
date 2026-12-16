@@ -86,7 +86,7 @@ export const ReportsModule: React.FC = () => {
         const row = rowFor(item.salesRepCode);
         row.Teklif = Number(row.Teklif) + 1;
         if (item.status === 'Onaylandı' || item.status === 'Siparişe Çevrildi') row['Onaylanan Teklif'] = Number(row['Onaylanan Teklif']) + 1;
-        if (financialAccess) row['Teklif Hacmi (TL)'] = Number(row['Teklif Hacmi (TL)']) + calcLineTotals(item.items).grandTotal;
+        if (financialAccess) row['Teklif Hacmi (TL)'] = Number(row['Teklif Hacmi (TL)']) + calcLineTotals(item.items, state.systemSettings?.exchangeRates).grandTotal;
         performance.set(item.salesRepCode, row);
       });
       if (canSeeOrders) state.orders.filter((item) => within(item.orderDate) && canViewDept(item.ownerDepartmentId)).forEach((item) => {
@@ -110,9 +110,11 @@ export const ReportsModule: React.FC = () => {
     if (report === 'risk') {
       if (!canSeeInvoices) return [];
       const today = new Date();
-      return state.invoices.filter((invoice) => within(invoice.dueDate) && invoice.grandTotal > invoice.paidAmount && canViewDept(invoice.ownerDepartmentId)).filter((invoice) => {
-        const user = state.users.find((candidate) => candidate.departmentId === invoice.ownerDepartmentId);
-        return (!department || invoice.ownerDepartmentId === department) && (!owner || user?.name === owner) && (!ownOnly || user?.id === activeUser.id);
+      return state.invoices.filter((invoice) => within(invoice.dueDate) && invoice.status !== 'Taslak' && invoice.grandTotal > invoice.paidAmount && canViewDept(invoice.ownerDepartmentId)).filter((invoice) => {
+        const deptUsers = state.users.filter((candidate) => candidate.departmentId === invoice.ownerDepartmentId);
+        const matchesOwner = !owner || deptUsers.some((u) => u.name === owner);
+        const matchesOwn = !ownOnly || deptUsers.some((u) => u.id === activeUser.id);
+        return (!department || invoice.ownerDepartmentId === department) && matchesOwner && matchesOwn;
       }).map((invoice) => {
         const age = Math.floor((today.getTime() - new Date(`${invoice.dueDate}T00:00:00`).getTime()) / 86400000);
         return {
@@ -167,13 +169,12 @@ export const ReportsModule: React.FC = () => {
     }
     if (report === 'warranty') {
       if (!canSeeDevices) return [];
-      const until = new Date();
-      until.setDate(until.getDate() + 90);
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-      return state.devices.filter((device) => !device.noWarranty && device.warrantyEndDate >= startDate && device.warrantyEndDate <= endDate && new Date(`${device.warrantyEndDate}T00:00:00`) >= today && new Date(`${device.warrantyEndDate}T00:00:00`) <= until && canViewDept(state.customers.find((customer) => customer.id === device.customerId)?.ownerDepartmentId ?? '')).filter((device) => {
-        const user = state.users.find((candidate) => candidate.departmentId === state.customers.find((customer) => customer.id === device.customerId)?.ownerDepartmentId);
-        return (!department || user?.departmentId === department) && (!owner || user?.name === owner) && (!ownOnly || user?.id === activeUser.id);
+      return state.devices.filter((device) => !device.noWarranty && (!startDate || device.warrantyEndDate >= startDate) && (!endDate || device.warrantyEndDate <= endDate) && canViewDept(device.ownerDepartmentId ?? state.customers.find((customer) => customer.id === device.customerId)?.ownerDepartmentId ?? '')).filter((device) => {
+        const custDeptId = device.ownerDepartmentId ?? state.customers.find((customer) => customer.id === device.customerId)?.ownerDepartmentId;
+        const deptUsers = state.users.filter((candidate) => candidate.departmentId === custDeptId);
+        const matchesOwner = !owner || deptUsers.some((u) => u.name === owner);
+        const matchesOwn = !ownOnly || deptUsers.some((u) => u.id === activeUser.id);
+        return (!department || custDeptId === department) && matchesOwner && matchesOwn;
       }).map((device) => ({
         Seri: device.serialNo,
         Ürün: state.products.find((product) => product.id === device.productId)?.name ?? '',
@@ -226,7 +227,11 @@ export const ReportsModule: React.FC = () => {
         <table className="w-full text-left text-xs">
           <thead className="bg-slate-50 text-[10px] uppercase text-slate-500"><tr>{columns.map((column) => <th key={column} className="px-3 py-2">{column}</th>)}</tr></thead>
           <tbody className="divide-y divide-slate-100">
-            {rows.map((row, index) => <tr key={index}>{columns.map((column) => <td key={column} className="px-3 py-2">{typeof row[column] === 'number' && column.toLowerCase().includes('tl') ? formatAmount(row[column] as number) : row[column]}</td>)}</tr>)}
+            {rows.map((row, index) => <tr key={index}>{columns.map((column) => {
+              const val = row[column];
+              const isMoneyCol = typeof val === 'number' && /tl|bakiye|değeri|hacmi/i.test(column);
+              return <td key={column} className="px-3 py-2">{isMoneyCol ? formatAmount(val as number) : val}</td>;
+            })}</tr>)}
             {!rows.length && <tr><td colSpan={Math.max(columns.length, 1)} className="px-4 py-10 text-center text-slate-400">Bu rapor için yetkili olduğunuz kapsamda kayıt bulunamadı.</td></tr>}
           </tbody>
         </table>

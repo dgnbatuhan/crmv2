@@ -62,11 +62,13 @@ export const PrintTemplateModal: React.FC<{
       ? payload.lang === 'en'
         ? 'quote_en'
         : 'quote_tr'
-      : payload.kind === 'order' || payload.kind === 'shipment'
+      : payload.kind === 'order'
         ? 'order_cargo'
-        : payload.kind === 'invoice'
-          ? 'quote_tr'
-          : 'startup_report';
+        : payload.kind === 'shipment'
+          ? 'shipment_waybill'
+          : payload.kind === 'invoice'
+            ? 'invoice_official'
+            : 'startup_report';
   const tpl = systemSettings.templates.find((t) => t.code === templateCode);
   const showMultiCurrency = tpl ? tpl.showMultiCurrency : true;
 

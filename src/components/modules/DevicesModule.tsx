@@ -10,13 +10,29 @@ import { EntityTimelineBox } from '../ui/EntityTimelineBox';
 import { ModuleKpiStrip } from '../ui/ModuleKpiStrip';
 import { exportToCsv } from '../../utils/exportCsv';
 import { FilterIdleState, PorkodFilterBar, PorkodFilterField } from '../ui/PorkodFilterBar';
+import { getLocalTodayISO } from '../../utils/dateRange';
+import { generateDocumentNo } from '../../utils/documentNumbers';
 
 export const DevicesModule: React.FC<{ onNavigateStartup?: () => void }> = ({
   onNavigateStartup,
 }) => {
-  const { state, hasModulePerm, addDevice, updateDevice, addStartup } = useCRM();
+  const {
+    state,
+    activeUser,
+    systemSettings,
+    hasModulePerm,
+    canViewDept,
+    fieldAccess,
+    notify,
+    addDevice,
+    updateDevice,
+    addStartup,
+  } = useCRM();
   const perm = hasModulePerm('devices');
   const startupPerm = hasModulePerm('startup');
+  const serialAccess = fieldAccess('serialNumbers');
+  const warrantyAccess = fieldAccess('warrantyTerms');
+  const priceAccess = fieldAccess('unitPrice');
 
   const [selected, setSelected] = useState<DeviceRecord | null>(null);
   const [detailTab, setDetailTab] = useState<'detay' | 'isemirleri' | 'hareketler'>('detay');
@@ -67,8 +83,14 @@ export const DevicesModule: React.FC<{ onNavigateStartup?: () => void }> = ({
   const [draftFilters, setDraftFilters] = useState<Record<string, string>>(DEV_DEFAULT);
   const [appliedFilters, setAppliedFilters] = useState<Record<string, string> | null>(null);
 
+  const scopedDevices = state.devices.filter((dev) => {
+    if (dev.ownerDepartmentId) return canViewDept(dev.ownerDepartmentId);
+    const cust = state.customers.find((c) => c.id === dev.customerId);
+    return cust ? canViewDept(cust.ownerDepartmentId) : true;
+  });
+
   const filteredDevices = appliedFilters
-    ? state.devices.filter((dev) => {
+    ? scopedDevices.filter((dev) => {
         const prod = state.products.find((p) => p.id === dev.productId);
         const cust = state.customers.find((c) => c.id === dev.customerId);
         if (
@@ -143,24 +165,27 @@ export const DevicesModule: React.FC<{ onNavigateStartup?: () => void }> = ({
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
     if (!serialNo.trim() || !productId || !customerId || !warehouse) {
-      window.alert('Lütfen Seri Numarası, Ürün, Cari ve Depo alanlarını doldurunuz.');
+      notify('warning', 'Eksik Bilgi', 'Lütfen Seri Numarası, Ürün, Cari ve Depo alanlarını doldurunuz.');
       return;
     }
+    const todayISO = getLocalTodayISO();
     addDevice({
       id: `dev-${Date.now()}`,
       serialNo: serialNo.trim().toUpperCase(),
       productId,
       customerId,
+      ownerDepartmentId: activeUser.departmentId || 'dept-service',
       shippingAddressId: addressId || selectedCust?.addresses[0]?.id || '',
       warehouse,
-      warrantyStartDate: warrantyStart,
-      warrantyEndDate: warrantyEnd,
+      warrantyStartDate: warrantyStart || todayISO,
+      warrantyEndDate: warrantyEnd || todayISO,
       linkedInvoiceNo: invoiceNo.trim() || undefined,
       linkedWaybillNo: waybillNo.trim() || undefined,
-      projectCode: 'PRJ-2026-001',
-      responsibilityCenter: 'N01 - NORMAL SATIŞ',
+      projectCode: `PRJ-${new Date().getFullYear()}-${String(100 + state.devices.length)}`,
+      responsibilityCenter: selectedCust?.responsibilityCenter || 'N01 - NORMAL SATIŞ',
       notes: '',
     });
+    notify('success', 'Cihaz Sicili Oluşturuldu', `${serialNo.trim().toUpperCase()} kaydedildi.`);
     setSerialNo('');
     setInvoiceNo('');
     setWaybillNo('');
@@ -169,38 +194,44 @@ export const DevicesModule: React.FC<{ onNavigateStartup?: () => void }> = ({
 
   const handleCreateWorkOrder = (dev: DeviceRecord) => {
     if (!startupPerm.create) return;
+    const startupNo = generateDocumentNo(
+      systemSettings.seriesPrefixes.startup,
+      'TS',
+      state.startups.map((s) => s.startupNo),
+      { pad: 3 }
+    );
+    const serviceEngineer =
+      state.users.find((u) => u.departmentId === 'dept-service' && !u.isSupervisor) ??
+      state.users.find((u) => u.departmentId === 'dept-service') ??
+      activeUser;
     addStartup({
       id: `stp-${Date.now()}`,
-      startupNo: `STP-2026-0${21 + state.startups.length}`,
+      startupNo,
+      serviceType: 'DEVREYE ALMA',
       requestSource: 'İç Operasyon',
       serviceMovement: 'Yerinde Teknik Servis',
       customerId: dev.customerId,
       shippingAddressId: dev.shippingAddressId,
       ownerDepartmentId: 'dept-service',
-      engineerName: 'Caner Öztürk',
-      commissionDate: new Date().toISOString().slice(0, 10),
+      engineerName: serviceEngineer.name,
+      commissionDate: getLocalTodayISO(),
       warrantyEndDate: dev.warrantyEndDate,
       status: 'Planlandı',
       serialNumbers: [dev.serialNo],
+      measurementsAvailable: false,
       measurements: {
-        inputVoltageV: 400,
-        outputVoltageV: 230,
-        inputR: 230,
-        inputS: 230,
-        inputT: 230,
-        outputR: 230,
-        outputS: 230,
-        outputT: 230,
-        inputNeutralGroundV: 0.8,
-        frequencyHz: 50.0,
+        inputVoltageV: 0,
+        outputVoltageV: 0,
+        frequencyHz: 0,
         loadPercent: 0,
-        batteryVoltageV: 216,
-        ambientTempC: 21,
-        groundingOk: true,
+        batteryVoltageV: 0,
+        ambientTempC: 0,
+        groundingOk: false,
       },
       customerSignatory: '',
       notes: `${dev.serialNo} Cihaz Sicil Kartından oluşturuldu.`,
     });
+    notify('success', 'İş Emri Oluşturuldu', `${startupNo} (${serviceEngineer.name}) planlandı.`);
     setSelected(null);
     onNavigateStartup?.();
   };
@@ -224,17 +255,17 @@ export const DevicesModule: React.FC<{ onNavigateStartup?: () => void }> = ({
 
       <ModuleKpiStrip
         items={(() => {
-          const todayStr = new Date().toISOString().slice(0, 10);
-          const inWarranty = state.devices.filter(
+          const todayStr = getLocalTodayISO();
+          const inWarranty = scopedDevices.filter(
             (d) => !d.noWarranty && d.warrantyEndDate >= todayStr
           ).length;
-          const outWarranty = state.devices.length - inWarranty;
+          const outWarranty = scopedDevices.length - inWarranty;
           const warrantyRate =
-            state.devices.length > 0 ? Math.round((inWarranty / state.devices.length) * 100) : 0;
+            scopedDevices.length > 0 ? Math.round((inWarranty / scopedDevices.length) * 100) : 0;
           return [
             {
               label: 'Kayıtlı Cihaz Sicili',
-              value: state.devices.length,
+              value: scopedDevices.length,
               sublabel: 'Seri numarası takip edilen ünite',
               accent: 'navy' as const,
               icon: <HardDrive className="w-4 h-4" />,
@@ -286,13 +317,13 @@ export const DevicesModule: React.FC<{ onNavigateStartup?: () => void }> = ({
               const p = state.products.find((x) => x.id === d.productId);
               const c = state.customers.find((x) => x.id === d.customerId);
               return [
-                d.serialNo,
+                serialAccess === 'hidden' ? '•••' : d.serialNo,
                 p?.sku ?? '',
                 p?.name ?? '',
                 c?.name ?? '',
                 d.warehouse,
-                d.warrantyStartDate,
-                d.warrantyEndDate,
+                warrantyAccess === 'hidden' ? '•••' : d.warrantyStartDate,
+                warrantyAccess === 'hidden' ? '•••' : d.warrantyEndDate,
                 d.linkedInvoiceNo ?? '',
               ];
             })
@@ -334,7 +365,7 @@ export const DevicesModule: React.FC<{ onNavigateStartup?: () => void }> = ({
                     className="hover:bg-blue-50/40 cursor-pointer"
                   >
                     <td className="py-3.5 px-4 font-mono font-bold text-[#0056A4] whitespace-nowrap">
-                      {dev.serialNo}
+                      {serialAccess === 'hidden' ? '•••' : dev.serialNo}
                     </td>
                     <td className="py-3.5 px-4">
                       <div className="font-semibold text-slate-900 flex items-center gap-1.5">
@@ -348,10 +379,16 @@ export const DevicesModule: React.FC<{ onNavigateStartup?: () => void }> = ({
                       <div className="text-[11px] text-slate-500">{dev.warehouse}</div>
                     </td>
                     <td className="py-3.5 px-4 whitespace-nowrap">
-                      {getWarrantyBadge(dev.warrantyEndDate, dev.noWarranty)}
-                      <div className="text-[10px] text-slate-400 mt-0.5 tabular-nums">
-                        {dev.warrantyStartDate} → {dev.warrantyEndDate}
-                      </div>
+                      {warrantyAccess === 'hidden' ? (
+                        <span className="text-slate-400">•••</span>
+                      ) : (
+                        <>
+                          {getWarrantyBadge(dev.warrantyEndDate, dev.noWarranty)}
+                          <div className="text-[10px] text-slate-400 mt-0.5 tabular-nums">
+                            {dev.warrantyStartDate} → {dev.warrantyEndDate}
+                          </div>
+                        </>
+                      )}
                     </td>
                     <td className="py-3.5 px-4 font-mono text-[11px] text-slate-600 whitespace-nowrap">
                       <div>Fat: {dev.linkedInvoiceNo ?? '—'}</div>
@@ -449,8 +486,8 @@ export const DevicesModule: React.FC<{ onNavigateStartup?: () => void }> = ({
                       </label>
                       <input
                         type="date"
-                        disabled={!perm.edit}
-                        value={selected.warrantyStartDate}
+                        disabled={!perm.edit || warrantyAccess !== 'edit'}
+                        value={warrantyAccess === 'hidden' ? '' : selected.warrantyStartDate}
                         onChange={(e) => {
                           const updated = { ...selected, warrantyStartDate: e.target.value };
                           updateDevice(updated);
@@ -465,8 +502,8 @@ export const DevicesModule: React.FC<{ onNavigateStartup?: () => void }> = ({
                       </label>
                       <input
                         type="date"
-                        disabled={!perm.edit}
-                        value={selected.warrantyEndDate}
+                        disabled={!perm.edit || warrantyAccess !== 'edit'}
+                        value={warrantyAccess === 'hidden' ? '' : selected.warrantyEndDate}
                         onChange={(e) => {
                           const updated = { ...selected, warrantyEndDate: e.target.value };
                           updateDevice(updated);
@@ -676,12 +713,17 @@ export const DevicesModule: React.FC<{ onNavigateStartup?: () => void }> = ({
           </div>
           <div>
             <label className="block font-medium text-slate-700 mb-1">Ürün / Stok</label>
-            <ProductLookup products={state.products} value={productId} onChange={setProductId} />
+            <ProductLookup
+              products={state.products}
+              value={productId}
+              onChange={setProductId}
+              priceAccess={priceAccess}
+            />
           </div>
           <div>
             <label className="block font-medium text-slate-700 mb-1">Cari</label>
             <CustomerLookup
-              customers={state.customers}
+              customers={state.customers.filter((c) => canViewDept(c.ownerDepartmentId))}
               value={customerId}
               onChange={(cid) => {
                 setCustomerId(cid);

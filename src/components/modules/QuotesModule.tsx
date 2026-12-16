@@ -32,7 +32,8 @@ import { UserSelect } from '../ui/UserSelect';
 import { ModuleKpiStrip } from '../ui/ModuleKpiStrip';
 import { FilterIdleState, PorkodFilterBar, PorkodFilterField } from '../ui/PorkodFilterBar';
 import { exportToCsv } from '../../utils/exportCsv';
-import { getLastMonthDateRange } from '../../utils/dateRange';
+import { getLastMonthDateRange, getLocalTodayISO, addLocalDaysISO } from '../../utils/dateRange';
+import { generateDocumentNo } from '../../utils/documentNumbers';
 
 type QuoteCurrency = 'TRY' | 'USD' | 'EUR' | 'GBP';
 
@@ -79,7 +80,10 @@ export const QuotesModule: React.FC<{ onNavigateOrders?: () => void }> = ({
     activeCompany,
     hasModulePerm,
     fieldAccess,
+    canViewDept,
     formatAmount,
+    getCustomerOpenOrdersTRY,
+    notify,
     addQuote,
     updateQuote,
     deleteQuote,
@@ -236,19 +240,21 @@ export const QuotesModule: React.FC<{ onNavigateOrders?: () => void }> = ({
     setSearchWarning(null);
   };
 
-  const quoteSource = liveQuoteResultKeys
+  const quoteSource = (liveQuoteResultKeys
     ? state.quotes.filter(
         (quote) =>
           liveQuoteResultKeys.has(quoteResultKey(quote)) ||
           quote.porkodDirty ||
           quote.porkodWriteError
       )
-    : state.quotes;
+    : state.quotes
+  ).filter((q) => canViewDept(q.ownerDepartmentId));
   const filteredQuotes = appliedFilters
     ? quoteSource.filter((q) => {
       const cust = state.customers.find((c) => c.id === q.customerId);
-      if (appliedFilters.startDate && q.issueDate < appliedFilters.startDate) return false;
-      if (appliedFilters.endDate && q.issueDate > appliedFilters.endDate) return false;
+      const qDate = (q.issueDate || '').slice(0, 10);
+      if (appliedFilters.startDate && qDate < appliedFilters.startDate) return false;
+      if (appliedFilters.endDate && qDate > appliedFilters.endDate) return false;
       if (
         appliedFilters.seri &&
         !(q.porkodSeri || '').toLowerCase().includes(appliedFilters.seri.trim().toLowerCase())
@@ -330,7 +336,7 @@ export const QuotesModule: React.FC<{ onNavigateOrders?: () => void }> = ({
   const [notes, setNotes] = useState('');
 
   useEffect(() => {
-    if (!createOpen) return;
+    if (!createOpen && !selected) return;
     let active = true;
     setPorkodOptionsLoading(true);
     setPorkodOptionsError('');
@@ -591,12 +597,32 @@ export const QuotesModule: React.FC<{ onNavigateOrders?: () => void }> = ({
   };
 
   const handleConvertToOrder = async (q: SalesQuote) => {
-    if (!orderPerm.create) return;
+    if (!orderPerm.create || porkodWriting) return;
+    const existingOrder = state.orders.find(
+      (o) =>
+        (o.quoteRef === q.quoteNo || o.quoteRef?.startsWith(`${q.quoteNo} (`)) &&
+        o.status !== 'İptal Edildi'
+    );
+    if (existingOrder) {
+      notify(
+        'warning',
+        'Zaten Siparişe Çevrilmiş',
+        `${q.quoteNo} teklifi için ${existingOrder.orderNo} numaralı aktif sipariş mevcut.`
+      );
+      return;
+    }
     setPorkodWriting(true);
-    const nextNum = 63 + state.orders.length;
-    const delivery = new Date();
-    delivery.setDate(delivery.getDate() + 7);
-    const orderNo = `SIP2026-0${nextNum}`;
+    const issueDate = getLocalTodayISO();
+    const deliveryDate = addLocalDaysISO(7, issueDate);
+    const orderNo = generateDocumentNo(
+      systemSettings.seriesPrefixes.order,
+      'SIP',
+      state.orders.map((o) => o.orderNo),
+      { pad: 3 }
+    );
+    const isExport =
+      q.ownerDepartmentId === 'dept-export' ||
+      q.responsibilityCenter.toUpperCase().includes('İHRACAT');
 
     let approvalOk = false;
     let approvalNote = '';
@@ -605,7 +631,7 @@ export const QuotesModule: React.FC<{ onNavigateOrders?: () => void }> = ({
     if (q.porkodSira) {
       const dovizCinsi =
         q.currency === 'USD' ? 1 : q.currency === 'EUR' ? 2 : q.currency === 'GBP' ? 12 : 0;
-      const result = await callPorkodAction('quote', 'approve', {
+      const result = await callPorkodAction('quote', 'convert-to-order', {
         seri: q.porkodSeri,
         sira: q.porkodSira,
         dovizCinsi,
@@ -635,23 +661,29 @@ export const QuotesModule: React.FC<{ onNavigateOrders?: () => void }> = ({
         orderNo: approvalOk ? `${orderSeri}-${orderSira}` : orderNo,
         porkodSeri: approvalOk ? orderSeri : undefined,
         porkodSira: approvalOk ? orderSira : undefined,
-        quoteRef: `${q.quoteNo} (Rev.${q.revisionNo})`,
-        orderType: 'Normal',
-        warehouse: 'Merkez Depo',
+        quoteRef: q.quoteNo,
+        orderType: isExport ? 'İhracat' : 'Normal',
+        warehouse: systemSettings.defaultWarehouse || 'Merkez Depo',
+        currency: q.currency || 'TRY',
+        exchangeRate: q.exchangeRate || liveRates[q.currency || 'TRY'] || 1,
+        deviceSerialNo: q.deviceSerialNo,
+        deviceModel: q.deviceModel,
+        customerTrackingNo: q.customerTrackingNo,
         deliveryType: q.deliveryType,
-        paymentPlanDays: q.paymentPlanDays,
+        paymentPlanDays: q.paymentPlanDays ?? systemSettings.defaultPaymentDays,
         customerId: q.customerId,
         shippingAddressId: q.shippingAddressId,
-        ownerDepartmentId: 'dept-sales',
+        ownerDepartmentId: q.ownerDepartmentId || activeUser.departmentId,
         salesRepCode: q.salesRepCode,
         responsibilityCenter: q.responsibilityCenter,
         projectCode: q.projectCode,
-        orderDate: new Date().toISOString().slice(0, 10),
-        deliveryDate: delivery.toISOString().slice(0, 10),
+        orderDate: issueDate,
+        deliveryDate,
         status: 'Onaylandı',
         approvalApproved: approvalOk || (!q.porkodSira && q.status === 'Onaylandı'),
         items: q.items.map((it) => ({ ...it, deliveredQty: 0 })),
-        notes: `${q.quoteNo} onaylı teklifinden siparişe çevrildi.`,
+        notes: `${q.quoteNo} onaylı teklifinden siparişe çevrildi.${q.notes ? `\n${q.notes}` : ''}`,
+        customFieldValues: q.customFieldValues,
         porkodDirty: false,
       },
       approvalOk
@@ -722,9 +754,17 @@ export const QuotesModule: React.FC<{ onNavigateOrders?: () => void }> = ({
       return;
     }
 
-    const nextNo = 86 + state.quotes.length;
     const quoteId = `qt-${Date.now()}`;
-    const quoteNo = `TKL2026-0${nextNo}`;
+    const quoteNo = generateDocumentNo(
+      systemSettings.seriesPrefixes.quote,
+      'ST',
+      state.quotes.map((q) => q.quoteNo),
+      { pad: 3 }
+    );
+    const issueDate = getLocalTodayISO();
+    const isExport =
+      activeUser.departmentId === 'dept-export' ||
+      (respCenter || selectedCust.responsibilityCenter || '').toUpperCase().includes('İHRACAT');
 
     const created = await addQuote({
       id: quoteId,
@@ -732,18 +772,21 @@ export const QuotesModule: React.FC<{ onNavigateOrders?: () => void }> = ({
       revisionNo: 1,
       customerId: selectedCust.id,
       shippingAddressId: addressId || selectedCust.addresses[0]?.id || '',
-      ownerDepartmentId: 'dept-sales',
+      ownerDepartmentId: activeUser.departmentId,
       salesRepCode,
       responsibilityCenter: respCenter || RESPONSIBILITY_CENTERS[0].name,
-      projectCode: `PRJ-2026-0${62 + state.quotes.length}`,
+      projectCode: `PRJ-${new Date().getFullYear()}-${String(100 + state.quotes.length)}`,
       currency: quoteCurrency,
       exchangeRate: quoteRate,
       deliveryType,
-      paymentPlanDays: Number(paymentPlanDays),
-      issueDate: new Date().toISOString().slice(0, 10),
-      validUntil: validUntil || new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10),
+      paymentPlanDays: Number(paymentPlanDays) || systemSettings.defaultPaymentDays,
+      issueDate,
+      validUntil: validUntil || addLocalDaysISO(15, issueDate),
       status: 'Hazırlanıyor',
-      items,
+      items: items.map((it) => ({
+        ...it,
+        vatRate: isExport ? 0 : it.vatRate || systemSettings.defaultVatRate,
+      })),
       notes,
     });
 
@@ -777,8 +820,9 @@ export const QuotesModule: React.FC<{ onNavigateOrders?: () => void }> = ({
       exchangeRate: di.exchangeRate,
       discountPercent: discountAccess === 'edit' ? di.discountPercent : 0,
       discount2Percent: discountAccess === 'edit' ? di.discount2Percent : 0,
-      vatRate: 20,
-    }))
+      vatRate: systemSettings.defaultVatRate ?? 20,
+    })),
+    systemSettings.exchangeRates
   );
 
   return (
@@ -843,12 +887,12 @@ export const QuotesModule: React.FC<{ onNavigateOrders?: () => void }> = ({
               {
                 label: `Toplam Teklif Hacmi (${state.displayCurrency})`,
                 value: formatAmount(
-                  state.quotes.reduce((s, q) => s + calcLineTotals(q.items).grandTotal, 0)
+                  quoteSource.reduce((s, q) => s + calcLineTotals(q.items, systemSettings.exchangeRates).grandTotal, 0)
                 ),
                 sublabel: `Ortalama: ${formatAmount(
-                  state.quotes.length > 0
-                    ? state.quotes.reduce((s, q) => s + calcLineTotals(q.items).grandTotal, 0) /
-                    state.quotes.length
+                  quoteSource.length > 0
+                    ? quoteSource.reduce((s, q) => s + calcLineTotals(q.items, systemSettings.exchangeRates).grandTotal, 0) /
+                    quoteSource.length
                     : 0
                 )}`,
                 accent: 'blue' as const,
@@ -893,7 +937,7 @@ export const QuotesModule: React.FC<{ onNavigateOrders?: () => void }> = ({
             ['Teklif No', 'Tarih', 'Geçerlilik', 'Cari', 'Sorumlu', 'Döviz', 'Genel Toplam (TL)', 'Durum'],
             filteredQuotes.map((q) => {
               const c = state.customers.find((x) => x.id === q.customerId);
-              const t = calcLineTotals(q.items);
+              const t = calcLineTotals(q.items, systemSettings.exchangeRates);
               return [
                 q.quoteNo,
                 q.issueDate,
@@ -918,7 +962,7 @@ export const QuotesModule: React.FC<{ onNavigateOrders?: () => void }> = ({
         />
       ) : (
         <>
-        {selectedQuoteIds.size > 0 && (
+        {selectedQuoteIds.size > 0 && perm.edit && (
           <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 p-2 text-xs">
             <strong>{selectedQuoteIds.size} teklif seçildi</strong>
             <select value={bulkSalesRep} onChange={(event) => setBulkSalesRep(event.target.value)} className="rounded border px-2 py-1">
@@ -927,7 +971,7 @@ export const QuotesModule: React.FC<{ onNavigateOrders?: () => void }> = ({
             </select>
             <select value={bulkQuoteStatus} onChange={(event) => setBulkQuoteStatus(event.target.value as QuoteStatus | '')} className="rounded border px-2 py-1">
               <option value="">Durum değiştir...</option>
-              {(['Hazırlanıyor', 'Onay Bekliyor', 'Siparişe Çevrildi', 'İptal Edildi'] as QuoteStatus[]).map((status) => <option key={status} value={status}>{status}</option>)}
+              {(['Hazırlanıyor', 'Onay Bekliyor', 'İptal Edildi'] as QuoteStatus[]).map((status) => <option key={status} value={status}>{status}</option>)}
             </select>
             <button type="button" disabled={!bulkSalesRep && !bulkQuoteStatus} onClick={() => void applyBulkQuoteChanges()} className="rounded bg-[#0056A4] px-3 py-1 font-semibold text-white disabled:opacity-40">Uygula</button>
             <button type="button" onClick={() => exportToCsv('secili_teklifler', ['Teklif No', 'Tarih', 'Cari', 'Sorumlu', 'Durum'], filteredQuotes.filter((quote) => selectedQuoteIds.has(quote.id)).map((quote) => [quote.quoteNo, quote.issueDate, state.customers.find((customer) => customer.id === quote.customerId)?.name ?? '', quote.salesRepCode, quote.status]))} className="rounded border px-3 py-1 font-semibold">Seçilenleri Excel'e Aktar</button>
@@ -960,7 +1004,7 @@ export const QuotesModule: React.FC<{ onNavigateOrders?: () => void }> = ({
                   </tr>
                 ) : filteredQuotes.map((q) => {
                   const cust = state.customers.find((c) => c.id === q.customerId);
-                  const totals = calcLineTotals(q.items);
+                  const totals = calcLineTotals(q.items, systemSettings.exchangeRates);
                   return (
                     <tr
                       key={q.id}
@@ -1043,7 +1087,7 @@ export const QuotesModule: React.FC<{ onNavigateOrders?: () => void }> = ({
         maxWidth="max-w-5xl"
       >
         {selected && (() => {
-          const totals = calcLineTotals(selected.items);
+          const totals = calcLineTotals(selected.items, systemSettings.exchangeRates);
           return (
             <div className="space-y-4 text-xs">
               {!!selected.porkodDataWarnings?.length && (
@@ -1166,7 +1210,7 @@ export const QuotesModule: React.FC<{ onNavigateOrders?: () => void }> = ({
                             value={addRowCur}
                             onChange={(e) => {
                               const nextCur = e.target.value as QuoteCurrency;
-                              const nextRate = CURRENCY_RATES[nextCur];
+                              const nextRate = liveRates[nextCur];
                               setAddRowCur(nextCur);
                               setAddRowRate(nextRate);
                               const p = state.products.find((x) => x.id === addRowProdId);
@@ -1235,7 +1279,7 @@ export const QuotesModule: React.FC<{ onNavigateOrders?: () => void }> = ({
                         {selected.items.map((it) => {
                           const prod = state.products.find((p) => p.id === it.productId);
                           const cur: QuoteCurrency = it.currency ?? 'TRY';
-                          const rate = it.exchangeRate ?? CURRENCY_RATES[cur];
+                          const rate = it.exchangeRate && it.exchangeRate > 0 ? it.exchangeRate : liveRates[cur];
                           const netInCur =
                             it.quantity *
                             it.unitPrice *
@@ -1277,7 +1321,7 @@ export const QuotesModule: React.FC<{ onNavigateOrders?: () => void }> = ({
                                     value={cur}
                                     onChange={(e) => {
                                       const nextCur = e.target.value as QuoteCurrency;
-                                      const nextRate = CURRENCY_RATES[nextCur];
+                                      const nextRate = liveRates[nextCur];
                                       const tlPrice = it.unitPrice * rate;
                                       handleUpdateLine(it.id, {
                                         currency: nextCur,
@@ -1412,49 +1456,49 @@ export const QuotesModule: React.FC<{ onNavigateOrders?: () => void }> = ({
                           <tr>
                             <td className="py-1.5 px-3 text-slate-600">Brüt Tutar</td>
                             <td className="py-1.5 px-3 text-right">
-                              {formatMoney(totals.subTotal, 'TRY', DEFAULT_EXCHANGE_RATES)}
+                              {formatMoney(totals.subTotal, 'TRY', { ...liveRates, updatedAt: '' })}
                             </td>
                             <td className="py-1.5 px-3 text-right">
-                              {formatMoney(totals.subTotal, 'USD', DEFAULT_EXCHANGE_RATES)}
+                              {formatMoney(totals.subTotal, 'USD', { ...liveRates, updatedAt: '' })}
                             </td>
                             <td className="py-1.5 px-3 text-right">
-                              {formatMoney(totals.subTotal, 'EUR', DEFAULT_EXCHANGE_RATES)}
+                              {formatMoney(totals.subTotal, 'EUR', { ...liveRates, updatedAt: '' })}
                             </td>
                           </tr>
                           <tr>
                             <td className="py-1.5 px-3 text-slate-600">Toplam İskonto (İsk1 + İsk2)</td>
                             <td className="py-1.5 px-3 text-right text-red-600">
-                              -{formatMoney(totals.discountTotal, 'TRY', DEFAULT_EXCHANGE_RATES)}
+                              -{formatMoney(totals.discountTotal, 'TRY', { ...liveRates, updatedAt: '' })}
                             </td>
                             <td className="py-1.5 px-3 text-right text-red-600">
-                              -{formatMoney(totals.discountTotal, 'USD', DEFAULT_EXCHANGE_RATES)}
+                              -{formatMoney(totals.discountTotal, 'USD', { ...liveRates, updatedAt: '' })}
                             </td>
                             <td className="py-1.5 px-3 text-right text-red-600">
-                              -{formatMoney(totals.discountTotal, 'EUR', DEFAULT_EXCHANGE_RATES)}
+                              -{formatMoney(totals.discountTotal, 'EUR', { ...liveRates, updatedAt: '' })}
                             </td>
                           </tr>
                           <tr>
-                            <td className="py-1.5 px-3 text-slate-600">KDV (%20)</td>
+                            <td className="py-1.5 px-3 text-slate-600">KDV</td>
                             <td className="py-1.5 px-3 text-right">
-                              {formatMoney(totals.vatTotal, 'TRY', DEFAULT_EXCHANGE_RATES)}
+                              {formatMoney(totals.vatTotal, 'TRY', { ...liveRates, updatedAt: '' })}
                             </td>
                             <td className="py-1.5 px-3 text-right">
-                              {formatMoney(totals.vatTotal, 'USD', DEFAULT_EXCHANGE_RATES)}
+                              {formatMoney(totals.vatTotal, 'USD', { ...liveRates, updatedAt: '' })}
                             </td>
                             <td className="py-1.5 px-3 text-right">
-                              {formatMoney(totals.vatTotal, 'EUR', DEFAULT_EXCHANGE_RATES)}
+                              {formatMoney(totals.vatTotal, 'EUR', { ...liveRates, updatedAt: '' })}
                             </td>
                           </tr>
                           <tr className="bg-slate-50 font-bold text-slate-900">
                             <td className="py-2 px-3">Genel Toplam</td>
                             <td className="py-2 px-3 text-right">
-                              {formatMoney(totals.grandTotal, 'TRY', DEFAULT_EXCHANGE_RATES)}
+                              {formatMoney(totals.grandTotal, 'TRY', { ...liveRates, updatedAt: '' })}
                             </td>
                             <td className="py-2 px-3 text-right">
-                              {formatMoney(totals.grandTotal, 'USD', DEFAULT_EXCHANGE_RATES)}
+                              {formatMoney(totals.grandTotal, 'USD', { ...liveRates, updatedAt: '' })}
                             </td>
                             <td className="py-2 px-3 text-right">
-                              {formatMoney(totals.grandTotal, 'EUR', DEFAULT_EXCHANGE_RATES)}
+                              {formatMoney(totals.grandTotal, 'EUR', { ...liveRates, updatedAt: '' })}
                             </td>
                           </tr>
                         </tbody>
@@ -1471,13 +1515,17 @@ export const QuotesModule: React.FC<{ onNavigateOrders?: () => void }> = ({
                     <div>
                       <label className="block font-medium text-slate-600 mb-1">Teklif Döviz Cinsi</label>
                       <select
-                        disabled={!perm.edit}
+                        disabled={!perm.edit || priceAccess !== 'edit'}
                         value={selected.currency ?? 'TRY'}
                         onChange={(e) => {
                           const c = e.target.value as QuoteCurrency;
-                          patchSelected({ currency: c, exchangeRate: liveRates[c] });
+                          const nextRate = liveRates[c];
+                          patchSelected({
+                            currency: c,
+                            exchangeRate: nextRate,
+                          });
                         }}
-                        className="w-full border border-slate-300 rounded px-2.5 py-1.5 bg-white font-semibold"
+                        className="w-full border border-slate-300 rounded px-2.5 py-1.5 bg-white font-semibold disabled:bg-slate-50"
                       >
                         <option value="TRY">TL (₺)</option>
                         <option value="USD">USD ($)</option>
@@ -1489,13 +1537,23 @@ export const QuotesModule: React.FC<{ onNavigateOrders?: () => void }> = ({
                       <label className="block font-medium text-slate-600 mb-1">Döviz Kuru (TL)</label>
                       <input
                         type="number"
+                        min="0.01"
                         step="0.01"
-                        disabled={!perm.edit}
+                        disabled={!perm.edit || priceAccess !== 'edit'}
                         value={selected.exchangeRate ?? 1}
-                        onChange={(e) =>
-                          patchSelected({ exchangeRate: Number(e.target.value) || 1 })
-                        }
-                        className="w-full border border-slate-300 rounded px-2.5 py-1.5 bg-white font-mono"
+                        onChange={(e) => {
+                          const nextRate = Math.max(0.01, Number(e.target.value) || 1);
+                          const headerCur = selected.currency ?? 'TRY';
+                          patchSelected({
+                            exchangeRate: nextRate,
+                            items: selected.items.map((it) =>
+                              (it.currency ?? headerCur) === headerCur
+                                ? { ...it, exchangeRate: nextRate }
+                                : it
+                            ),
+                          });
+                        }}
+                        className="w-full border border-slate-300 rounded px-2.5 py-1.5 bg-white font-mono disabled:bg-slate-50"
                       />
                     </div>
                     <div>
@@ -1506,10 +1564,10 @@ export const QuotesModule: React.FC<{ onNavigateOrders?: () => void }> = ({
                         onChange={(e) => patchSelected({ deliveryType: e.target.value })}
                         className="w-full border border-slate-300 rounded px-2.5 py-1.5 bg-white"
                       >
-                        {selected.deliveryType && !porkodDeliveryTypes.some((option) => option.value === selected.deliveryType) && (
+                        {selected.deliveryType && !deliveryTypesForForm.some((option) => option.value === selected.deliveryType) && (
                           <option value={selected.deliveryType}>{selected.deliveryType} · mevcut kayıt</option>
                         )}
-                        {porkodDeliveryTypes.map((option) => (
+                        {deliveryTypesForForm.map((option) => (
                           <option key={option.value} value={option.value}>
                             {option.label}
                           </option>
@@ -1784,7 +1842,7 @@ export const QuotesModule: React.FC<{ onNavigateOrders?: () => void }> = ({
                 Cari (En az 3 harf yazın veya tablo ikonundan arayın)
               </label>
               <CustomerLookup
-                customers={state.customers}
+                customers={state.customers.filter((c) => canViewDept(c.ownerDepartmentId))}
                 value={customerId}
                 onChange={(newCid) => {
                   setCustomerId(newCid);
@@ -2000,7 +2058,7 @@ export const QuotesModule: React.FC<{ onNavigateOrders?: () => void }> = ({
                     value={row.currency}
                     onChange={(e) => {
                       const nc = e.target.value as QuoteCurrency;
-                      const nr = CURRENCY_RATES[nc];
+                      const nr = liveRates[nc];
                       setDraftItems((prev) =>
                         prev.map((r, i) => {
                           if (i !== idx) return r;
@@ -2148,6 +2206,7 @@ export const QuotesModule: React.FC<{ onNavigateOrders?: () => void }> = ({
 
       <CariRiskModal
         customer={state.customers.find((c) => c.id === riskCustomerId) ?? null}
+        orderBalanceTRY={riskCustomerId ? getCustomerOpenOrdersTRY(riskCustomerId) : 0}
         onClose={() => setRiskCustomerId(null)}
         formatAmount={formatAmount}
       />

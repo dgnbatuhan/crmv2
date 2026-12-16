@@ -22,7 +22,8 @@ export type ModuleId =
   | 'org'
   | 'approvals'
   | 'calendar'
-  | 'reports';
+  | 'reports'
+  | 'agent-monitor';
 
 export type FieldKey =
   | 'unitPrice'
@@ -41,6 +42,20 @@ export interface ModulePermission {
   create: boolean;
   edit: boolean;
   approve: boolean;
+}
+
+export interface ToastMessage {
+  id: string;
+  kind: 'success' | 'warning' | 'error' | 'info';
+  title: string;
+  message?: string;
+}
+
+export interface ActorAttribution {
+  id: string;
+  name: string;
+  departmentCode: string;
+  initials: string;
 }
 
 export interface Department {
@@ -166,6 +181,7 @@ export interface Opportunity {
   code: string; // FRS-2026-xxx
   title: string;
   customerId: string;
+  ownerDepartmentId?: string;
   source: 'Web / Portal' | 'Saha Ziyareti' | 'Bayi Yönlendirme' | 'Mevcut Müşteri' | 'İhale / Kurumsal';
   sectorGroup: string;
   valueRange: '5.000 - 10.000 USD' | '10.000 - 25.000 USD' | '25.000 - 50.000 USD' | '50.000 - 100.000 USD' | '100.000 USD +';
@@ -183,6 +199,7 @@ export interface DeviceRecord {
   serialNo: string;
   productId: string;
   customerId: string;
+  ownerDepartmentId?: string;
   shippingAddressId: string;
   warehouse: MikroWarehouse;
   warrantyStartDate: string;
@@ -206,6 +223,7 @@ export interface WarehouseTransfer {
   productId: string;
   quantity: number;
   responsibleName: string;
+  ownerDepartmentId?: string;
   notes: string;
 }
 
@@ -218,6 +236,7 @@ export interface ServicePartLine {
   quantity: number;
   unitPrice: number;
   status: 'Kullanıldı' | 'Talep Edildi' | 'Garanti Kapsamında';
+  stockDeducted?: boolean;
 }
 
 export interface ServiceActionLog {
@@ -239,6 +258,8 @@ export type QuoteStatus =
 export interface SalesQuote {
   id: string;
   quoteNo: string; // TKL2026-xxx
+  opportunityId?: string;
+  createdByUserId?: string;
   porkodSeri?: string;
   porkodSira?: string;
   porkodId?: string;
@@ -283,12 +304,18 @@ export type SalesOrderStatus =
 export interface SalesOrder {
   id: string;
   orderNo: string; // SIP2026-xxx
+  createdByUserId?: string;
   porkodSeri?: string;
   porkodSira?: string;
   porkodId?: string;
   quoteRef?: string;
   orderType: 'Normal' | 'Konsinye' | 'İhracat';
   warehouse: MikroWarehouse;
+  currency?: 'TRY' | 'USD' | 'EUR' | 'GBP';
+  exchangeRate?: number;
+  deviceSerialNo?: string;
+  deviceModel?: string;
+  customerTrackingNo?: string;
   deliveryType?: string;
   paymentPlanDays?: number;
   customerId: string;
@@ -319,6 +346,7 @@ export interface PreparationForm {
   id: string;
   formNo: string;
   orderRef?: string;
+  orderType?: 'Normal' | 'Konsinye' | 'İhracat';
   projectCode: string;
   responsibilityCenter: string;
   salesRepCode: string;
@@ -365,6 +393,7 @@ export interface ShipmentRecord {
   dispatchDate: string;
   deliveredDate?: string;
   status: ShipmentStatus;
+  stockDeducted?: boolean;
   items: OrderLineItem[];
   notes: string;
 }
@@ -406,6 +435,7 @@ export interface StartupForm {
   externalAddressText?: string;
   externalContactPhone?: string;
   externalContactEmail?: string;
+  externalTaxNumber?: string;
   deviceModel?: string;
   siteReadyChecklist?: {
     powerPanelReady: boolean;
@@ -420,6 +450,7 @@ export interface StartupForm {
   commissionDate: string;
   warrantyEndDate: string;
   status: StartupStatus;
+  devicesRegistered?: boolean;
   serialNumbers: string[];
   measurements: {
     inputVoltageV: number;
@@ -476,6 +507,7 @@ export interface MaintenanceQuote {
   slaTier: SlaTier;
   autoRenew: boolean;
   extensionYears: number;
+  warrantyExtended?: boolean;
   maintenanceIntervalMonths: number;
   nextMaintenanceDate: string;
   validUntil: string;
@@ -506,6 +538,7 @@ export interface Invoice {
   vatTotal: number;
   grandTotal: number;
   paidAmount: number;
+  postedReceivableTRY?: number;
   notes: string;
 }
 
@@ -522,6 +555,7 @@ export type PipelineStageId =
 export interface TimelineEntry {
   id: string;
   entityId: string;
+  automationKey?: string;
   type: 'comment' | 'task' | 'system' | 'call';
   authorName: string;
   authorInitials: string;
@@ -586,13 +620,22 @@ export interface CustomFieldDef {
   fieldKey: string;
   label: string;
   type: 'TextBox' | 'Number' | 'Date' | 'SelectBox' | 'CheckBox';
+  options?: string[];
   required: boolean;
   active: boolean;
 }
 
+export type DocumentTemplateCode =
+  | 'quote_tr'
+  | 'quote_en'
+  | 'order_cargo'
+  | 'shipment_waybill'
+  | 'startup_report'
+  | 'invoice_official';
+
 export interface DocumentTemplateConfig {
   id: string;
-  code: 'quote_tr' | 'quote_en' | 'order_cargo' | 'startup_report';
+  code: DocumentTemplateCode;
   name: string;
   headerTitle: string;
   termsText: string;
@@ -617,6 +660,7 @@ export interface SystemSettings {
   };
   customFields: CustomFieldDef[];
   templates: DocumentTemplateConfig[];
+  porkodWriteEnabled?: boolean;
 }
 
 export interface CRMState {

@@ -83,7 +83,7 @@ function buildLookupDataset(
       headers: ['Cari Kodu', 'Firma Unvanı', 'Şehir / VKN'],
       rows: dedupeRows(
         customers.map((c) => {
-          const primaryCity = c.addresses[0]?.city || '—';
+          const primaryCity = c.addresses?.[0]?.city || '—';
           return makeRow(c.id, c.code || c.name, c.code || '—', c.name, `${primaryCity}${c.taxNumber ? ` · ${c.taxNumber}` : ''}`);
         })
       ),
@@ -95,7 +95,7 @@ function buildLookupDataset(
       headers: ['Firma Unvanı', 'Cari Kodu', 'Şehir / Sektör'],
       rows: dedupeRows(
         customers.map((c) => {
-          const primaryCity = c.addresses[0]?.city || '—';
+          const primaryCity = c.addresses?.[0]?.city || '—';
           return makeRow(c.id, c.name, c.name, c.code || '—', `${primaryCity}${c.sector ? ` · ${c.sector}` : ''}`);
         })
       ),
@@ -117,7 +117,7 @@ function buildLookupDataset(
   if (key === 'label' || key === 'text') {
     const rows: FilterLookupRow[] = [];
     for (const c of customers) {
-      for (const a of c.addresses) {
+      for (const a of c.addresses ?? []) {
         const val = key === 'label' ? a.label : a.fullAddress || a.contactName || a.label;
         rows.push(
           makeRow(
@@ -136,7 +136,7 @@ function buildLookupDataset(
   if (key === 'city') {
     const cityCounts = new Map<string, number>();
     for (const c of customers) {
-      for (const a of c.addresses) {
+      for (const a of c.addresses ?? []) {
         if (a.city) cityCounts.set(a.city, (cityCounts.get(a.city) ?? 0) + 1);
       }
     }
@@ -151,7 +151,7 @@ function buildLookupDataset(
   if (key === 'district') {
     const rows: FilterLookupRow[] = [];
     for (const c of customers) {
-      for (const a of c.addresses) {
+      for (const a of c.addresses ?? []) {
         if (a.district) {
           rows.push(makeRow(`${a.city}-${a.district}`, a.district, a.district, a.city || '—', c.name));
         }

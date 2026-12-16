@@ -17,6 +17,7 @@ import { Department, FieldAccess, FieldKey, ModuleId, User } from '../../types/c
 import {
   FIELD_LABELS,
   getDescendantDepartmentIds,
+  getModulePermission,
   MODULE_LABELS,
 } from '../../utils/permissions';
 import { AccessDeniedBanner, Modal, PageHeader } from '../ui/CorporateUI';
@@ -64,6 +65,7 @@ export const OrgPermissionsModule: React.FC = () => {
     state,
     activeUser,
     hasModulePerm,
+    notify,
     updateDepartment,
     addDepartment,
     updateRoleModulePerm,
@@ -132,6 +134,7 @@ export const OrgPermissionsModule: React.FC = () => {
       departmentId: uDeptId,
       roleId: uRoleId,
       gradeLevel: existing?.gradeLevel ?? 'L3',
+      isSupervisor: existing?.isSupervisor,
       avatarInitials: initials,
     };
     if (editingUserId) {
@@ -197,10 +200,18 @@ export const OrgPermissionsModule: React.FC = () => {
     setNewDeptDesc('');
   };
 
-  // Recursive tree renderer
-  const renderDeptTree = (parentId: string | null, depth = 0) => {
-    const children = state.departments.filter((d) => d.parentId === parentId);
+  // Recursive tree renderer (cycle-safe)
+  const renderDeptTree = (
+    parentId: string | null,
+    depth = 0,
+    visited = new Set<string>()
+  ): React.ReactNode => {
+    const children = state.departments.filter(
+      (d) => d.parentId === parentId && !visited.has(d.id)
+    );
     return children.map((d) => {
+      const nextVisited = new Set(visited);
+      nextVisited.add(d.id);
       const isSelected = d.id === selectedDept?.id;
       const userCount = state.users.filter((u) => u.departmentId === d.id).length;
       return (
@@ -237,7 +248,7 @@ export const OrgPermissionsModule: React.FC = () => {
               {userCount} kişi
             </span>
           </button>
-          {renderDeptTree(d.id, depth + 1)}
+          {renderDeptTree(d.id, depth + 1, nextVisited)}
         </div>
       );
     });
@@ -319,22 +330,29 @@ export const OrgPermissionsModule: React.FC = () => {
                 <select
                   disabled={!canEdit}
                   value={selectedDept.parentId ?? ''}
-                  onChange={(e) =>
-                    updateDepartment({
+                  onChange={(e) => {
+                    const res = updateDepartment({
                       ...selectedDept,
                       parentId: e.target.value || null,
-                    })
-                  }
+                    });
+                    if (!res.ok) notify('error', 'Hiyerarşi Hatası', res.message);
+                  }}
                   className="w-full border border-slate-300 rounded-md px-3 py-2 bg-white disabled:bg-slate-50"
                 >
                   <option value="">(Kök / Üst Yönetim)</option>
-                  {state.departments
-                    .filter((d) => d.id !== selectedDept.id)
-                    .map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.code} — {d.name}
-                      </option>
-                    ))}
+                  {(() => {
+                    const forbidden = new Set([
+                      selectedDept.id,
+                      ...getDescendantDepartmentIds(selectedDept.id, state.departments),
+                    ]);
+                    return state.departments
+                      .filter((d) => !forbidden.has(d.id))
+                      .map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.code} — {d.name}
+                        </option>
+                      ));
+                  })()}
                 </select>
               </div>
 
@@ -570,12 +588,7 @@ export const OrgPermissionsModule: React.FC = () => {
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {ALL_MODULES.map((mod) => {
-                      const mp = selectedRole.modulePermissions[mod] ?? {
-                        view: false,
-                        create: false,
-                        edit: false,
-                        approve: false,
-                      };
+                      const mp = getModulePermission(selectedRole, mod);
                       return (
                         <tr key={mod} className="hover:bg-slate-50/60">
                           <td className="py-3 px-4 font-medium text-slate-800">

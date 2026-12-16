@@ -20,8 +20,12 @@ export const CustomerLookup: React.FC<{
   const [tableOpen, setTableOpen] = useState(false);
   const [modalSearch, setModalSearch] = useState('');
 
-  // Keep input synced when value changes externally
+  // Keep input synced when value changes externally (including reset to '')
   React.useEffect(() => {
+    if (!value) {
+      setQuery('');
+      return;
+    }
     const cur = customers.find((c) => c.id === value);
     if (cur) {
       setQuery(`${cur.code} — ${cur.name}`);
@@ -47,10 +51,10 @@ export const CustomerLookup: React.FC<{
     if (trimmed.length < 3) return [];
     return customers.filter(
       (c) =>
-        c.code.toLowerCase().includes(trimmed) ||
-        c.name.toLowerCase().includes(trimmed) ||
-        c.taxNumber.toLowerCase().includes(trimmed) ||
-        c.sector.toLowerCase().includes(trimmed)
+        (c.code || '').toLowerCase().includes(trimmed) ||
+        (c.name || '').toLowerCase().includes(trimmed) ||
+        (c.taxNumber || '').toLowerCase().includes(trimmed) ||
+        (c.sector || '').toLowerCase().includes(trimmed)
     );
   }, [customers, trimmed]);
 
@@ -59,11 +63,11 @@ export const CustomerLookup: React.FC<{
     if (!q) return customers;
     return customers.filter(
       (c) =>
-        c.code.toLowerCase().includes(q) ||
-        c.name.toLowerCase().includes(q) ||
-        c.taxNumber.toLowerCase().includes(q) ||
-        c.customerGroup.toLowerCase().includes(q) ||
-        c.sector.toLowerCase().includes(q)
+        (c.code || '').toLowerCase().includes(q) ||
+        (c.name || '').toLowerCase().includes(q) ||
+        (c.taxNumber || '').toLowerCase().includes(q) ||
+        (c.customerGroup || '').toLowerCase().includes(q) ||
+        (c.sector || '').toLowerCase().includes(q)
     );
   }, [customers, modalSearch]);
 
@@ -242,6 +246,10 @@ export const ProductLookup: React.FC<{
   const [modalSearch, setModalSearch] = useState('');
 
   React.useEffect(() => {
+    if (!value) {
+      setQuery('');
+      return;
+    }
     const cur = products.find((p) => p.id === value);
     if (cur) {
       setQuery(`${cur.sku} — ${cur.name}`);
@@ -267,10 +275,10 @@ export const ProductLookup: React.FC<{
     if (trimmed.length < 3) return [];
     return products.filter(
       (p) =>
-        p.sku.toLowerCase().includes(trimmed) ||
-        p.name.toLowerCase().includes(trimmed) ||
-        p.category.toLowerCase().includes(trimmed) ||
-        p.powerRating.toLowerCase().includes(trimmed)
+        (p.sku || '').toLowerCase().includes(trimmed) ||
+        (p.name || '').toLowerCase().includes(trimmed) ||
+        (p.category || '').toLowerCase().includes(trimmed) ||
+        (p.powerRating || '').toLowerCase().includes(trimmed)
     );
   }, [products, trimmed]);
 
@@ -279,10 +287,10 @@ export const ProductLookup: React.FC<{
     if (!q) return products;
     return products.filter(
       (p) =>
-        p.sku.toLowerCase().includes(q) ||
-        p.name.toLowerCase().includes(q) ||
-        p.category.toLowerCase().includes(q) ||
-        p.powerRating.toLowerCase().includes(q)
+        (p.sku || '').toLowerCase().includes(q) ||
+        (p.name || '').toLowerCase().includes(q) ||
+        (p.category || '').toLowerCase().includes(q) ||
+        (p.powerRating || '').toLowerCase().includes(q)
     );
   }, [products, modalSearch]);
 

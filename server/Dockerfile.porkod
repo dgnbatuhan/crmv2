@@ -1,0 +1,16 @@
+FROM node:20-alpine
+
+WORKDIR /app
+
+# Porkod bridge dependencies (no npm install needed - uses built-in node modules)
+COPY server/index.mjs ./
+
+EXPOSE 4000
+
+ENV PORT=4000
+ENV HOST=0.0.0.0
+ENV PORKOD_BASE_URL=https://server1.porkod.com
+ENV DEFAULT_VAT_RATE=20
+ENV UPSTREAM_TIMEOUT_MS=15000
+
+CMD ["node", "index.mjs"]

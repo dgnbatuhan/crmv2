@@ -28,8 +28,17 @@ import { UserSelect } from '../ui/UserSelect';
 import { ModuleKpiStrip } from '../ui/ModuleKpiStrip';
 import { FilterIdleState, PorkodFilterBar, PorkodFilterField } from '../ui/PorkodFilterBar';
 import { exportToCsv } from '../../utils/exportCsv';
-import { getLastMonthDateRange } from '../../utils/dateRange';
+import { getLastMonthDateRange, getLocalTodayISO, addLocalDaysISO } from '../../utils/dateRange';
+import { generateDocumentNo } from '../../utils/documentNumbers';
 import { getPreparationTeamLead } from '../../utils/preparationWorkflow';
+
+const LOCAL_ORDER_DELIVERY_FALLBACKS = [
+  'TEKNİK SERVİS İLE',
+  'T02 - KURUMSAL FİLO',
+  'YURTİÇİ KARGO',
+  'AMBAR / NAKLİYE',
+  'MÜŞTERİ TESLİM ALACAK',
+];
 
 export const OrdersModule: React.FC<{
   onNavigatePrep?: () => void;
@@ -37,10 +46,14 @@ export const OrdersModule: React.FC<{
 }> = ({ onNavigatePrep, onNavigateShipment }) => {
   const {
     state,
+    activeUser,
     activeCompany,
+    systemSettings,
     hasModulePerm,
     fieldAccess,
+    canViewDept,
     formatAmount,
+    notify,
     addOrder,
     updateOrder,
     deleteOrder,
@@ -235,19 +248,21 @@ export const OrdersModule: React.FC<{
     setSearchWarning(null);
   };
 
-  const orderSource = liveOrderResultKeys
+  const orderSource = (liveOrderResultKeys
     ? state.orders.filter(
         (order) =>
           liveOrderResultKeys.has(orderResultKey(order)) ||
           order.porkodDirty ||
           order.porkodWriteError
       )
-    : state.orders;
+    : state.orders
+  ).filter((ord) => canViewDept(ord.ownerDepartmentId));
   const filteredOrders = appliedFilters
     ? orderSource.filter((ord) => {
         const cust = state.customers.find((c) => c.id === ord.customerId);
-        if (appliedFilters.startDate && ord.orderDate < appliedFilters.startDate) return false;
-        if (appliedFilters.endDate && ord.orderDate > appliedFilters.endDate) return false;
+        const ordDate = (ord.orderDate || '').slice(0, 10);
+        if (appliedFilters.startDate && ordDate < appliedFilters.startDate) return false;
+        if (appliedFilters.endDate && ordDate > appliedFilters.endDate) return false;
         if (
           appliedFilters.seri &&
           !(ord.porkodSeri || '').toLowerCase().includes(appliedFilters.seri.trim().toLowerCase())
@@ -405,35 +420,70 @@ export const OrdersModule: React.FC<{
   const handleWarehouseDispatch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!dispatchOrder || !shipPerm.create) return;
+    if (dispatchOrder.status !== 'Onaylandı' && dispatchOrder.status !== 'Kısmi Sevk Edildi') {
+      notify(
+        'warning',
+        'Onay Gerekli',
+        `Yalnızca "Onaylandı" veya "Kısmi Sevk Edildi" durumundaki siparişler sevk edilebilir (Mevcut: ${dispatchOrder.status}).`
+      );
+      return;
+    }
 
     const shippedLines: OrderLineItem[] = [];
-    const updatedOrderItems: OrderLineItem[] = dispatchOrder.items.map((it) => {
+    for (const it of dispatchOrder.items) {
       const rem = Math.max(0, it.quantity - (it.deliveredQty ?? 0));
       const qtyToShip = Math.min(rem, Math.max(0, dispatchQtys[it.id] ?? 0));
       if (qtyToShip > 0) {
         const prod = state.products.find((p) => p.id === it.productId);
+        const whAvail = prod?.warehouseStock[dispatchWarehouse] ?? prod?.stockQty ?? 0;
+        if (prod && whAvail < qtyToShip) {
+          notify(
+            'error',
+            'Yetersiz Depo Stoğu',
+            `${prod.sku} için ${dispatchWarehouse} stoğu yetersiz (Mevcut: ${whAvail}, Sevk: ${qtyToShip}). Önce Depolar Arası Sevk yapın.`
+          );
+          return;
+        }
         shippedLines.push({
           ...it,
           quantity: qtyToShip,
           serialNumbers: Array.from(
             { length: qtyToShip },
-            (_, idx) => `${prod?.sku ?? 'TSK'}-2612-0${Math.floor(10 + Math.random() * 80) + idx}`
+            (_, idx) => `${prod?.sku ?? 'TSK'}-${new Date().getFullYear().toString().slice(-2)}-${String(100 + state.shipments.length * 10 + idx)}`
           ),
         });
       }
-      return {
-        ...it,
-        deliveredQty: (it.deliveredQty ?? 0) + qtyToShip,
-      };
-    });
+    }
 
     if (shippedLines.length === 0) return;
+
+    const updatedOrderItems: OrderLineItem[] = dispatchOrder.items.map((it) => {
+      const match = shippedLines.find((s) => s.id === it.id);
+      return match
+        ? {
+            ...it,
+            deliveredQty: (it.deliveredQty ?? 0) + match.quantity,
+            serialNumbers: [...(it.serialNumbers || []), ...match.serialNumbers],
+          }
+        : it;
+    });
 
     const allShipped = updatedOrderItems.every(
       (it) => (it.deliveredQty ?? 0) >= it.quantity
     );
     const nextStatus: SalesOrderStatus = allShipped ? 'Sevk Edildi' : 'Kısmi Sevk Edildi';
-    const nextShipNo = `SVK-2026-0${30 + state.shipments.length}`;
+    const nextShipNo = generateDocumentNo(
+      systemSettings.seriesPrefixes.shipment,
+      'SVK',
+      state.shipments.map((s) => s.shipmentNo),
+      { pad: 3 }
+    );
+    const nextWaybill = generateDocumentNo(
+      'IRS',
+      'IRS',
+      state.shipments.map((s) => s.waybillNo),
+      { pad: 6, compact: true }
+    );
 
     addShipment({
       id: `ship-${Date.now()}`,
@@ -444,10 +494,10 @@ export const OrdersModule: React.FC<{
       customerId: dispatchOrder.customerId,
       shippingAddressId: dispatchOrder.shippingAddressId,
       ownerDepartmentId: 'dept-logistics',
-      waybillNo: `IRS2026000${440 + state.shipments.length}`,
+      waybillNo: nextWaybill,
       carrier: dispatchCarrier,
       vehiclePlate: dispatchPlate,
-      dispatchDate: new Date().toISOString().slice(0, 10),
+      dispatchDate: getLocalTodayISO(),
       status: 'Yolda',
       items: shippedLines,
       notes: `${dispatchOrder.orderNo} siparişinden ${dispatchWarehouse} çıkışı ile sevk edildi.`,
@@ -462,9 +512,10 @@ export const OrdersModule: React.FC<{
     if (!savedOrder.porkodWriteError) {
       setPorkodWriteMsg({
         ok: true,
-        text: `Sevkiyat ${nextShipNo} oluşturuldu; sipariş ve sevk miktarları Porkod ile eşitlendi.`,
+        text: `Sevkiyat ${nextShipNo} oluşturuldu; sipariş ve stok miktarları güncellendi.`,
       });
     }
+    notify('success', 'Sevkiyat Oluşturuldu', `${nextShipNo} (${dispatchWarehouse}) yola çıktı.`);
 
     addTimelineEntry({
       entityId: dispatchOrder.id,
@@ -543,12 +594,17 @@ export const OrdersModule: React.FC<{
       return;
     }
 
-    const nextNo = 17 + state.preparations.length;
-    const formNo = `HZR-${new Date().getFullYear()}-0${nextNo}`;
+    const formNo = generateDocumentNo(
+      systemSettings.seriesPrefixes.preparation,
+      'HZR',
+      state.preparations.map((p) => p.formNo),
+      { pad: 3 }
+    );
     addPreparation({
       id: `prep-${Date.now()}`,
       formNo,
       orderRef: ord.orderNo,
+      orderType: ord.orderType,
       projectCode: ord.projectCode,
       responsibilityCenter: ord.responsibilityCenter,
       salesRepCode: ord.salesRepCode,
@@ -560,7 +616,7 @@ export const OrdersModule: React.FC<{
       assignedTo: '',
       teamLeadUserId: lead.id,
       customizationNotes: prepRequestNotes.trim(),
-      createdAt: new Date().toISOString().slice(0, 10),
+      createdAt: getLocalTodayISO(),
       targetDate: ord.deliveryDate,
       status: 'Planlandı',
       items: ord.items.filter((item) => selectedPrepItemIds.includes(item.id)).map((it) => {
@@ -629,25 +685,36 @@ export const OrdersModule: React.FC<{
       return;
     }
 
-    const nextNum = 63 + state.orders.length;
     const orderId = `ord-${Date.now()}`;
-    const orderNo = `SIP2026-0${nextNum}`;
+    const orderNo = generateDocumentNo(
+      systemSettings.seriesPrefixes.order,
+      'SIP',
+      state.orders.map((o) => o.orderNo),
+      { pad: 3 }
+    );
+    const todayISO = getLocalTodayISO();
     const created = await addOrder({
       id: orderId,
       orderNo,
       orderType,
-      warehouse,
+      warehouse: warehouse || systemSettings.defaultWarehouse || 'Merkez Depo',
+      currency: 'TRY',
+      exchangeRate: 1,
       deliveryType,
+      paymentPlanDays: systemSettings.defaultPaymentDays,
       customerId: selectedCust.id,
       shippingAddressId: addressId || selectedCust.addresses[0]?.id || '',
-      ownerDepartmentId: 'dept-sales',
+      ownerDepartmentId: activeUser.departmentId,
       salesRepCode,
       responsibilityCenter: selectedCust.responsibilityCenter,
-      projectCode: `PRJ-2026-0${65 + state.orders.length}`,
-      orderDate: new Date().toISOString().slice(0, 10),
-      deliveryDate: deliveryDate || new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10),
+      projectCode: `PRJ-${new Date().getFullYear()}-${String(100 + state.orders.length)}`,
+      orderDate: todayISO,
+      deliveryDate: deliveryDate || addLocalDaysISO(7, todayISO),
       status: 'Onaylandı',
-      items,
+      items: items.map((it) => ({
+        ...it,
+        vatRate: orderType === 'İhracat' ? 0 : it.vatRate || systemSettings.defaultVatRate,
+      })),
       notes,
     });
 
@@ -800,7 +867,7 @@ export const OrdersModule: React.FC<{
         />
       ) : (
       <>
-      {selectedOrderIds.size > 0 && (
+      {selectedOrderIds.size > 0 && perm.edit && (
         <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 p-2 text-xs">
           <strong>{selectedOrderIds.size} sipariş seçildi</strong>
           <select value={bulkSalesRep} onChange={(event) => setBulkSalesRep(event.target.value)} className="rounded border px-2 py-1">
@@ -809,7 +876,7 @@ export const OrdersModule: React.FC<{
           </select>
           <select value={bulkOrderStatus} onChange={(event) => setBulkOrderStatus(event.target.value as SalesOrderStatus | '')} className="rounded border px-2 py-1">
             <option value="">Durum değiştir...</option>
-            {(['Hazırlanıyor', 'Onay Bekliyor', 'Kısmi Sevk Edildi', 'Sevk Edildi', 'İptal Edildi'] as SalesOrderStatus[]).map((status) => <option key={status} value={status}>{status}</option>)}
+            {(['Hazırlanıyor', 'Onay Bekliyor', 'İptal Edildi'] as SalesOrderStatus[]).map((status) => <option key={status} value={status}>{status}</option>)}
           </select>
           <button type="button" disabled={!perm.edit || (!bulkSalesRep && !bulkOrderStatus)} onClick={() => void applyBulkOrderChanges()} className="rounded bg-[#0056A4] px-3 py-1 font-semibold text-white disabled:opacity-40">Uygula</button>
           <button type="button" onClick={() => exportToCsv('secili_siparisler', ['Sipariş No', 'Tarih', 'Cari', 'Sorumlu', 'Durum'], filteredOrders.filter((order) => selectedOrderIds.has(order.id)).map((order) => [order.orderNo, order.orderDate, state.customers.find((customer) => customer.id === order.customerId)?.name ?? '', order.salesRepCode, order.status]))} className="rounded border px-3 py-1 font-semibold">Seçilenleri Excel'e Aktar</button>
@@ -842,7 +909,7 @@ export const OrdersModule: React.FC<{
                 </tr>
               ) : filteredOrders.map((ord) => {
                 const cust = state.customers.find((c) => c.id === ord.customerId);
-                const totals = calcLineTotals(ord.items);
+                const totals = calcLineTotals(ord.items, systemSettings.exchangeRates);
                 const totalQty = ord.items.reduce((s, i) => s + i.quantity, 0);
                 const delivQty = ord.items.reduce((s, i) => s + (i.deliveredQty ?? 0), 0);
                 const remQty = Math.max(0, totalQty - delivQty);
@@ -885,15 +952,17 @@ export const OrdersModule: React.FC<{
                       <StatusBadge status={ord.status} />
                     </td>
                     <td className="py-3.5 px-4 text-right whitespace-nowrap space-x-2">
-                      {remQty > 0 && shipPerm.create && (
-                        <button
-                          onClick={() => openDispatchModal(ord)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#0056A4] text-white text-[11px] font-semibold hover:bg-[#004485]"
-                        >
-                          <Truck className="w-3 h-3" />
-                          Sevk Et
-                        </button>
-                      )}
+                      {remQty > 0 &&
+                        shipPerm.create &&
+                        (ord.status === 'Onaylandı' || ord.status === 'Kısmi Sevk Edildi') && (
+                          <button
+                            onClick={() => openDispatchModal(ord)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#0056A4] text-white text-[11px] font-semibold hover:bg-[#004485]"
+                          >
+                            <Truck className="w-3 h-3" />
+                            Sevk Et
+                          </button>
+                        )}
                       <button
                         onClick={() => setSelected(ord)}
                         className="text-xs font-semibold text-slate-600 hover:text-[#0056A4] hover:underline"
@@ -1033,7 +1102,7 @@ export const OrdersModule: React.FC<{
                     <th className="py-2 px-3 text-right">Sipariş</th>
                     <th className="py-2 px-3 text-right">Sevk / Kalan</th>
                     {priceAccess !== 'hidden' && (
-                      <th className="py-2 px-3 text-right">Birim Fiyat (TL)</th>
+                      <th className="py-2 px-3 text-right">Birim Fiyat ({selected.currency || 'TRY'})</th>
                     )}
                     {discountAccess !== 'hidden' && (
                       <th className="py-2 px-3 text-right">İskonto %</th>
@@ -1077,20 +1146,29 @@ export const OrdersModule: React.FC<{
                         </td>
                         {priceAccess !== 'hidden' && (
                           <td className="py-2.5 px-3 text-right tabular-nums">
-                            <input
-                              type="number"
-                              disabled={!perm.edit || priceAccess !== 'edit'}
-                              value={it.unitPrice}
-                              onChange={(e) => {
-                                void applyOrderUpdate({
-                                  ...selected,
-                                  items: selected.items.map((x) =>
-                                    x.id === it.id ? { ...x, unitPrice: Number(e.target.value) } : x
-                                  ),
-                                });
-                              }}
-                              className="w-28 border border-slate-300 rounded px-2 py-1 text-right bg-white disabled:bg-slate-50 font-semibold"
-                            />
+                            <div className="inline-flex items-center gap-1">
+                              <span className="text-[10px] text-slate-400 font-mono">
+                                {it.currency || selected.currency || 'TRY'}
+                              </span>
+                              <input
+                                type="number"
+                                min={0}
+                                step="any"
+                                disabled={!perm.edit || priceAccess !== 'edit'}
+                                value={it.unitPrice}
+                                onChange={(e) => {
+                                  void applyOrderUpdate({
+                                    ...selected,
+                                    items: selected.items.map((x) =>
+                                      x.id === it.id
+                                        ? { ...x, unitPrice: Math.max(0, Number(e.target.value) || 0) }
+                                        : x
+                                    ),
+                                  });
+                                }}
+                                className="w-28 border border-slate-300 rounded px-2 py-1 text-right bg-white disabled:bg-slate-50 font-semibold"
+                              />
+                            </div>
                           </td>
                         )}
                         {discountAccess !== 'hidden' && (
@@ -1106,7 +1184,13 @@ export const OrdersModule: React.FC<{
                                   ...selected,
                                   items: selected.items.map((x) =>
                                     x.id === it.id
-                                      ? { ...x, discountPercent: Number(e.target.value) }
+                                      ? {
+                                          ...x,
+                                          discountPercent: Math.min(
+                                            50,
+                                            Math.max(0, Number(e.target.value) || 0)
+                                          ),
+                                        }
                                       : x
                                   ),
                                 });
@@ -1180,7 +1264,8 @@ export const OrdersModule: React.FC<{
                       Özelleştirme / Hazırlık Talebi
                     </button>
                 )}
-                {shipPerm.create && selected.status !== 'Sevk Edildi' && (
+                {shipPerm.create &&
+                  (selected.status === 'Onaylandı' || selected.status === 'Kısmi Sevk Edildi') && (
                   <button
                     onClick={() => openDispatchModal(selected)}
                     className="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-[#0056A4] text-white font-semibold hover:bg-[#004485]"
@@ -1531,14 +1616,19 @@ export const OrdersModule: React.FC<{
             <div>
               <label className="block font-medium text-slate-700 mb-1">Teslim Türü</label>
               <select
-                disabled={porkodOptionsLoading || !!porkodOptionsError}
+                disabled={porkodOptionsLoading}
                 value={deliveryType}
                 onChange={(event) => setDeliveryType(event.target.value)}
                 className="w-full border border-slate-300 rounded-md px-3 py-2 bg-white"
               >
-                <option value="">Porkod teslim türü seçiniz...</option>
-                {porkodDeliveryTypes.map((option) => (
-                  <option key={option.value} value={option.value}>{option.label}</option>
+                <option value="">Teslim türü seçiniz...</option>
+                {(porkodDeliveryTypes.length > 0
+                  ? porkodDeliveryTypes
+                  : LOCAL_ORDER_DELIVERY_FALLBACKS.map((v) => ({ value: v, label: v }))
+                ).map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
                 ))}
               </select>
             </div>

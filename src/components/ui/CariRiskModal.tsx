@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertTriangle, ShieldCheck } from 'lucide-react';
 import { Customer } from '../../types/crm';
+import { useCRM } from '../../context/CRMContext';
 import { Modal } from './CorporateUI';
 
 /**
@@ -12,7 +13,24 @@ export const CariRiskModal: React.FC<{
   formatAmount: (amountTRY: number) => string;
   orderBalanceTRY?: number;
 }> = ({ customer, onClose, formatAmount, orderBalanceTRY = 0 }) => {
+  const { fieldAccess, canViewDept } = useCRM();
   if (!customer) return null;
+
+  const finAccess = fieldAccess('customerFinancials');
+  if (finAccess === 'hidden' || !canViewDept(customer.ownerDepartmentId)) {
+    return (
+      <Modal
+        open={!!customer}
+        onClose={onClose}
+        title="Cari Risk Özeti"
+        maxWidth="max-w-md"
+      >
+        <div className="p-4 text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-md">
+          Bu carinin finansal risk verilerini görüntüleme yetkiniz bulunmuyor.
+        </div>
+      </Modal>
+    );
+  }
 
   const openAccountRisk = customer.balance;
   const hasRiskData = customer.porkodCreditDataAvailable !== false;

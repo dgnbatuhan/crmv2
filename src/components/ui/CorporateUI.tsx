@@ -88,6 +88,8 @@ export const PageHeader: React.FC<{
   </div>
 );
 
+const modalStack: symbol[] = [];
+
 export const Modal: React.FC<{
   open: boolean;
   onClose: () => void;
@@ -96,16 +98,27 @@ export const Modal: React.FC<{
   maxWidth?: string;
   children: React.ReactNode;
 }> = ({ open, onClose, title, subtitle, maxWidth = 'max-w-2xl', children }) => {
+  const modalIdRef = React.useRef<symbol>(Symbol('modal'));
+  const onCloseRef = React.useRef(onClose);
+  onCloseRef.current = onClose;
+
   React.useEffect(() => {
     if (!open) return;
+    const id = modalIdRef.current;
+    modalStack.push(id);
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
+      if (e.key === 'Escape' && modalStack[modalStack.length - 1] === id) {
+        e.stopPropagation();
+        onCloseRef.current();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, onClose]);
+    return () => {
+      const idx = modalStack.lastIndexOf(id);
+      if (idx >= 0) modalStack.splice(idx, 1);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [open]);
 
   if (!open) return null;
   return (

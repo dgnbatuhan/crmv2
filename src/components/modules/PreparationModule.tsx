@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { useCRM } from '../../context/CRMContext';
 import { PreparationForm, PrepStatus } from '../../types/crm';
-import { calcLineTotals, formatCurrencyTRY } from '../../utils/permissions';
+import { calcLineTotals, formatCurrencyTRY, resolveItemRateTRY } from '../../utils/permissions';
 import {
   AccessDeniedBanner,
   Modal,
@@ -23,8 +23,13 @@ import { ModuleKpiStrip } from '../ui/ModuleKpiStrip';
 import { exportToCsv } from '../../utils/exportCsv';
 import { FilterIdleState, PorkodFilterBar, PorkodFilterField } from '../ui/PorkodFilterBar';
 import { MIKRO_WAREHOUSES, MikroWarehouse } from '../../services/mikroErpAdapter';
-import { getLastMonthDateRange } from '../../utils/dateRange';
-import { getPreparationTeamLead, getPreparationTeamMembers } from '../../utils/preparationWorkflow';
+import { getLastMonthDateRange, getLocalTodayISO } from '../../utils/dateRange';
+import { generateDocumentNo } from '../../utils/documentNumbers';
+import {
+  canManagePreparationAssignment,
+  getPreparationTeamLead,
+  getPreparationTeamMembers,
+} from '../../utils/preparationWorkflow';
 
 const QC_LABELS: { key: keyof PreparationForm['qcChecklist']; label: string }[] = [
   { key: 'physicalCheck', label: 'Fiziksel / Kasa Kontrolü' },
@@ -40,10 +45,13 @@ export const PreparationModule: React.FC<{ onNavigateShipment?: () => void }> = 
   const {
     state,
     activeUser,
+    activeRole,
+    systemSettings,
     hasModulePerm,
     canViewDept,
     fieldAccess,
     formatAmount,
+    notify,
     addPreparation,
     updatePreparation,
     assignPreparationStaff,
@@ -86,7 +94,7 @@ export const PreparationModule: React.FC<{ onNavigateShipment?: () => void }> = 
     (form) =>
       !form.assignedToUserId &&
       !form.assignedTo &&
-      (form.teamLeadUserId === activeUser.id || activeUser.departmentId === 'dept-exec')
+      canManagePreparationAssignment(activeUser, activeRole, form.teamLeadUserId)
   );
 
   const PREP_DEFAULT: Record<string, string> = {
@@ -199,6 +207,28 @@ export const PreparationModule: React.FC<{ onNavigateShipment?: () => void }> = 
 
   const handleStatusChange = (form: PreparationForm, status: PrepStatus) => {
     if (!perm.edit) return;
+    if (status === 'Sevke Hazır') {
+      const qcAllDone = Object.values(form.qcChecklist).every(Boolean);
+      if (!qcAllDone) {
+        notify(
+          'warning',
+          'Kalite Kontrol Eksik',
+          'Sevke Hazır durumuna geçmek için 5/5 kalite kontrol maddesi tamamlanmalıdır.'
+        );
+        return;
+      }
+      const missingSerial = form.items.some(
+        (it) => !it.serialNumbers || it.serialNumbers.length === 0
+      );
+      if (missingSerial) {
+        notify(
+          'warning',
+          'Seri Numarası Gerekli',
+          'Sevke Hazır durumuna geçmeden önce tüm ürün kalemleri için seri numarası giriniz.'
+        );
+        return;
+      }
+    }
     const updated = { ...form, status };
     updatePreparation(updated);
     if (selected?.id === form.id) setSelected(updated);
@@ -226,24 +256,48 @@ export const PreparationModule: React.FC<{ onNavigateShipment?: () => void }> = 
 
   const handleTransferToShipment = (form: PreparationForm) => {
     if (!shipPerm.create) return;
-    const nextNum = state.shipments.length + 30;
+    const existingShipment = state.shipments.find(
+      (s) => s.preparationFormId === form.id
+    );
+    if (existingShipment) {
+      notify(
+        'warning',
+        'Zaten Sevkiyata Aktarılmış',
+        `${form.formNo} için ${existingShipment.shipmentNo} numaralı sevkiyat kaydı zaten mevcut.`
+      );
+      return;
+    }
+    const shipmentNo = generateDocumentNo(
+      systemSettings.seriesPrefixes.shipment,
+      'SVK',
+      state.shipments.map((s) => s.shipmentNo),
+      { pad: 3 }
+    );
+    const waybillNo = generateDocumentNo(
+      'IRS',
+      'IRS',
+      state.shipments.map((s) => s.waybillNo),
+      { pad: 6, compact: true }
+    );
     addShipment({
       id: `ship-${Date.now()}`,
-      shipmentNo: `SVK-2026-0${nextNum}`,
+      shipmentNo,
       preparationFormId: form.id,
-      sourceWarehouse: 'ÜRÜN HAZIRLIK',
-      shipmentType: 'Normal',
+      orderRef: form.orderRef,
+      sourceWarehouse: form.targetWarehouse || 'ÜRÜN HAZIRLIK',
+      shipmentType: form.orderType || 'Normal',
       customerId: form.customerId,
       shippingAddressId: form.shippingAddressId,
       ownerDepartmentId: 'dept-logistics',
-      waybillNo: `IRS2026000${440 + state.shipments.length}`,
+      waybillNo,
       carrier: 'Tunçmatik Kurumsal Filo',
       vehiclePlate: '34 TMC 502',
-      dispatchDate: new Date().toISOString().slice(0, 10),
+      dispatchDate: getLocalTodayISO(),
       status: 'Sevk Bekliyor',
       items: form.items,
       notes: `${form.formNo} ürün hazırlık formundan aktarıldı.`,
     });
+    notify('success', 'Sevkiyat Kaydı Oluşturuldu', `${shipmentNo} sevkiyata aktarıldı.`);
     setSelected(null);
     onNavigateShipment?.();
   };
@@ -257,22 +311,27 @@ export const PreparationModule: React.FC<{ onNavigateShipment?: () => void }> = 
       setCreateError('Ürün Hazırlık ekibinde görev ataması yapabilecek bir sorumlu tanımlı değil.');
       return;
     }
-    const nextNo = 17 + state.preparations.length;
+    const formNo = generateDocumentNo(
+      systemSettings.seriesPrefixes.preparation,
+      'HZR',
+      state.preparations.map((p) => p.formNo),
+      { pad: 3 }
+    );
     const newForm: PreparationForm = {
       id: `prep-${Date.now()}`,
-      formNo: `HZR-2026-0${nextNo}`,
-      projectCode: `PRJ-2026-0${53 + state.preparations.length}`,
+      formNo,
+      projectCode: `PRJ-${new Date().getFullYear()}-${String(100 + state.preparations.length)}`,
       responsibilityCenter: selectedCustomer.responsibilityCenter,
       salesRepCode: selectedCustomer.salesRepCode,
-      sourceWarehouse: 'Merkez Depo',
+      sourceWarehouse: systemSettings.defaultWarehouse || 'Merkez Depo',
       targetWarehouse: 'ÜRÜN HAZIRLIK',
       customerId: selectedCustomer.id,
-      shippingAddressId: addressId || selectedCustomer.addresses[0].id,
+      shippingAddressId: addressId || selectedCustomer.addresses[0]?.id || '',
       ownerDepartmentId: 'dept-ops',
       assignedTo: '',
       teamLeadUserId: teamLead.id,
       customizationNotes: notes.trim() || undefined,
-      createdAt: new Date().toISOString().slice(0, 10),
+      createdAt: getLocalTodayISO(),
       targetDate,
       status: 'Planlandı',
       items: [
@@ -748,13 +807,19 @@ export const PreparationModule: React.FC<{ onNavigateShipment?: () => void }> = 
                       <th className="py-2 px-3">Ürün</th>
                       <th className="py-2 px-3 text-right">Adet</th>
                       <th className="py-2 px-3">Seri Numaraları</th>
-                      <th className="py-2 px-3 text-right">Birim Fiyat</th>
-                      <th className="py-2 px-3 text-right">İskonto</th>
+                      {priceAccess !== 'hidden' && (
+                        <th className="py-2 px-3 text-right">Birim Fiyat</th>
+                      )}
+                      {discountAccess !== 'hidden' && (
+                        <th className="py-2 px-3 text-right">İskonto</th>
+                      )}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {selected.items.map((it) => {
                       const prod = state.products.find((p) => p.id === it.productId);
+                      const unitPriceTRY =
+                        it.unitPrice * resolveItemRateTRY(it, systemSettings.exchangeRates);
                       return (
                         <tr key={it.id}>
                           <td className="py-2.5 px-3 font-medium text-slate-900">
@@ -787,16 +852,16 @@ export const PreparationModule: React.FC<{ onNavigateShipment?: () => void }> = 
                               />
                             </RestrictedValue>
                           </td>
-                          <td className="py-2.5 px-3 text-right tabular-nums">
-                            <RestrictedValue access={priceAccess} compact>
-                              {formatAmount(it.unitPrice)}
-                            </RestrictedValue>
-                          </td>
-                          <td className="py-2.5 px-3 text-right tabular-nums">
-                            <RestrictedValue access={discountAccess} compact>
+                          {priceAccess !== 'hidden' && (
+                            <td className="py-2.5 px-3 text-right tabular-nums">
+                              {formatAmount(unitPriceTRY)}
+                            </td>
+                          )}
+                          {discountAccess !== 'hidden' && (
+                            <td className="py-2.5 px-3 text-right tabular-nums">
                               %{it.discountPercent}
-                            </RestrictedValue>
-                          </td>
+                            </td>
+                          )}
                         </tr>
                       );
                     })}

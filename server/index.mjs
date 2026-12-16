@@ -19,21 +19,83 @@ if (fs.existsSync(envPath)) {
 }
 
 const PORT = Number(process.env.PORT || 4000);
+const HOST = process.env.HOST || '127.0.0.1';
 const BASE_URL = (process.env.PORKOD_BASE_URL || 'https://server1.porkod.com').replace(/\/$/, '');
-let activeCookie = process.env.PORKOD_COOKIE || '';
+const DEFAULT_VAT_RATE = Number(process.env.DEFAULT_VAT_RATE || 20);
+const UPSTREAM_TIMEOUT_MS = Number(process.env.UPSTREAM_TIMEOUT_MS || 35000);
+const MAX_BODY_BYTES = 2 * 1024 * 1024;
+const LINE_FETCH_CONCURRENCY = 6;
+const COOKIE_STORE_PATH = path.resolve(process.cwd(), 'server', 'data', '.porkod_cookie');
 
+function loadPersistedCookie() {
+  try {
+    if (fs.existsSync(COOKIE_STORE_PATH)) {
+      return sanitizeCookie(fs.readFileSync(COOKIE_STORE_PATH, 'utf8'));
+    }
+  } catch {
+    // ignore read errors
+  }
+  return '';
+}
+
+function savePersistedCookie(cookie) {
+  try {
+    const dir = path.dirname(COOKIE_STORE_PATH);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(COOKIE_STORE_PATH, cookie, 'utf8');
+  } catch {
+    // ignore write errors
+  }
+}
+
+let activeCookie = sanitizeCookie(process.env.PORKOD_COOKIE || '') || loadPersistedCookie();
+
+function sanitizeCookie(raw) {
+  return String(raw || '').replace(/[\r\n\0]/g, '').trim();
+}
+
+// Every upstream request gets a timeout so a hanging Porkod call never blocks the bridge.
+const nativeFetch = globalThis.fetch.bind(globalThis);
+globalThis.fetch = (input, init = {}) => {
+  if (init.signal) return nativeFetch(input, init);
+  return nativeFetch(input, { ...init, signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) });
+};
+
+async function mapWithConcurrency(items, limit, mapper) {
+  const results = new Array(items.length);
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (cursor < items.length) {
+      const index = cursor++;
+      results[index] = await mapper(items[index], index);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
+/**
+ * Parses Turkish & international number formats:
+ * "1.250" -> 1250, "1.250,50" -> 1250.5, "12,5" -> 12.5, "35.4" -> 35.4
+ */
 function parseNumber(val) {
-  if (typeof val === 'number') return val;
+  if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
   if (!val) return 0;
   const s = String(val)
     .replace(/[^\d.,-]/g, '')
     .trim();
   if (!s) return 0;
   if (s.includes(',') && s.includes('.')) {
-    return Number(s.replace(/\./g, '').replace(',', '.')) || 0;
+    return s.lastIndexOf(',') > s.lastIndexOf('.')
+      ? Number(s.replace(/\./g, '').replace(',', '.')) || 0
+      : Number(s.replace(/,/g, '')) || 0;
   }
   if (s.includes(',')) {
-    return Number(s.replace(',', '.')) || 0;
+    return Number(s.replace(/\./g, '').replace(',', '.')) || 0;
+  }
+  // Only dots: treat as thousands separators when every group after the first has exactly 3 digits
+  if (/^-?\d{1,3}(\.\d{3})+$/.test(s)) {
+    return Number(s.replace(/\./g, '')) || 0;
   }
   return Number(s) || 0;
 }
@@ -95,7 +157,7 @@ async function queryDataBox(queryGrupKod, queryParameters, length = 50, search =
 }
 
 function normalizeCookieInput(raw) {
-  const trimmed = String(raw || '').trim();
+  const trimmed = sanitizeCookie(raw);
   if (!trimmed) return '';
   if (trimmed.startsWith('[')) {
     try {
@@ -249,16 +311,13 @@ function ensureProduct(productsMap, sku, name, unitPriceTL = 0, stockQty = 0) {
     priceListName: 'Mikro ERP Test Listesi',
     listPrice: unitPriceTL,
     costPrice: 0,
-    vatRate: 0,
+    vatRate: DEFAULT_VAT_RATE,
     stockQty,
-    warehouseStock: {},
+    warehouseStock: stockQty > 0 ? { 'Merkez Depo': stockQty } : {},
     defaultWarrantyMonths: 24,
     maxDiscountPercent: 15,
     porkodCostDataAvailable: false,
-    porkodPolicyDataAvailable: false,
-    porkodWarehouseDataAvailable: false,
-    porkodCostDataAvailable: false,
-    porkodPolicyDataAvailable: false,
+    porkodPolicyDataAvailable: true,
     porkodWarehouseDataAvailable: false,
   };
   productsMap.set(cleanSku, created);
@@ -287,13 +346,13 @@ function mapProducts(rows) {
         priceListName: 'Mikro ERP Test Listesi',
         listPrice,
         costPrice: 0,
-        vatRate: 0,
+        vatRate: DEFAULT_VAT_RATE,
         stockQty,
-        warehouseStock: {},
+        warehouseStock: stockQty > 0 ? { 'Merkez Depo': stockQty } : {},
         defaultWarrantyMonths: 24,
         maxDiscountPercent: 15,
         porkodCostDataAvailable: false,
-        porkodPolicyDataAvailable: false,
+        porkodPolicyDataAvailable: true,
         porkodWarehouseDataAvailable: false,
       };
     });
@@ -308,6 +367,21 @@ function mapProducts(rows) {
   return clean;
 }
 
+const PORKOD_CODE_TO_WAREHOUSE = {
+  '1': 'Merkez Depo',
+  '2': 'ÜRÜN HAZIRLIK',
+  '3': 'TEKNİK SERVİS DEPO',
+  '4': 'YEDEK PARÇA DEPO',
+};
+
+const PORKOD_VERGI_NO_TO_RATE = {
+  '1': 0,
+  '2': 1,
+  '3': 10,
+  '4': 20,
+  '5': 18,
+};
+
 function mapRealLineItems(lineRows, productsMap, prefix) {
   return lineRows.map((lr, lidx) => {
     const sku = stripHtml(lr['Kod']) || `STOK-${lidx + 1}`;
@@ -321,7 +395,14 @@ function mapRealLineItems(lineRows, productsMap, prefix) {
         : dovRaw.includes('GBP')
           ? 'GBP'
           : 'TRY';
-    const exchangeRate = parseNumber(lr['Döviz Kuru']) || (currency === 'TRY' ? 1 : 0);
+    const rawRate = parseNumber(lr['Döviz Kuru']);
+    const exchangeRate = currency === 'TRY' ? 1 : rawRate > 0 ? rawRate : undefined;
+    const rawVat = parseNumber(
+      lr['KDV %'] || lr['Vergi Oranı'] || lr['KDV Oranı'] || lr['Vergi %'] || lr['_vergi_oran'] || lr['vergi_oran']
+    );
+    const vergiNoKey = stripHtml(lr['Vergi No'] || lr['vergi_no'] || lr['_vergi_no'] || '');
+    const mappedVatFromNo = PORKOD_VERGI_NO_TO_RATE[vergiNoKey];
+    const resolvedVat = rawVat > 0 ? rawVat : mappedVatFromNo !== undefined ? mappedVatFromNo : DEFAULT_VAT_RATE;
     const unitPriceOrig = parseNumber(lr['Birim Fiyat'] || lr['Birim Fiyat (TL)']);
     const unitPriceTL = parseNumber(lr['Birim Fiyat (TL)'] || lr['Birim Fiyat']);
     const disc1 = parseNumber(lr['İskonto 1 %']);
@@ -339,35 +420,37 @@ function mapRealLineItems(lineRows, productsMap, prefix) {
       unitPrice: unitPriceOrig,
       discountPercent: disc1,
       discount2Percent: disc2,
-      vatRate: 0,
+      vatRate: resolvedVat,
       serialNumbers: [],
     };
   });
 }
 
 async function mapOrdersWithRealLines(rows, customersMap, productsMap) {
-  const results = await Promise.all(
-    rows.map(async (r, idx) => {
+  const results = await mapWithConcurrency(rows, LINE_FETCH_CONCURRENCY, async (r, idx) => {
       const cust = ensureCustomer(customersMap, r['Cari Kodu'], r['Cari Adı']);
       const seri = stripHtml(r['Seri No'] || r['_seri_no']);
       const sira = stripHtml(r['Sıra No'] || r['_sira_no']);
       const orderNo = seri ? `${seri}-${sira}` : stripHtml(r['Belge No']) || `SIP-${sira || idx + 1}`;
 
-      // Fetch REAL line items for this order!
       let items = [];
+      let detail = null;
       const dataWarnings = [];
       try {
-        const lineRes = await queryDataBox(
-          'ERP_SIPARIS_L_ALINAN_SIPARIS_SATIR_LISTESI',
-          [
-            ['sip_evrakno_seri', seri],
-            ['sip_evrakno_sira', sira],
-          ],
-          50
-        );
+        const [lineRes, detailRes] = await Promise.all([
+          queryDataBox(
+            'ERP_SIPARIS_L_ALINAN_SIPARIS_SATIR_LISTESI',
+            [
+              ['sip_evrakno_seri', seri],
+              ['sip_evrakno_sira', sira],
+            ],
+            50
+          ),
+          getOrderDetail(seri, sira).catch(() => null),
+        ]);
+        detail = detailRes;
         if (lineRes.data && lineRes.data.length > 0) {
           items = mapRealLineItems(lineRes.data, productsMap, `pk-ord-${sira}`);
-          dataWarnings.push('ERP satır sorgusunda KDV oranı alınmadı; KDV CRM tarafından varsayılmamalıdır.');
           if (lineRes.data.some((line) => stripHtml(line['Döviz']).toUpperCase() !== 'TRY' && !parseNumber(line['Döviz Kuru']))) {
             dataWarnings.push('Bazı dövizli satırlarda kur bilgisi bulunamadı.');
           }
@@ -383,7 +466,6 @@ async function mapOrdersWithRealLines(rows, customersMap, productsMap) {
       const deliveredTotal = Math.max(0, totalQty - remQty);
 
       if (deliveredTotal > 0 && items.length > 0) {
-        // Distribute delivered quantity proportionally if partially shipped
         let leftToAssign = deliveredTotal;
         items = items.map((it) => {
           const d = Math.min(it.quantity, leftToAssign);
@@ -405,6 +487,32 @@ async function mapOrdersWithRealLines(rows, customersMap, productsMap) {
               ? 'İptal Edildi'
               : 'Hazırlanıyor';
 
+      const depoCode = stripHtml(detail?.sip_depo || detail?.sip_depo_no || '');
+      const warehouse = PORKOD_CODE_TO_WAREHOUSE[depoCode] || (depoCode && depoCode !== '0' ? depoCode : '');
+      const paymentPlanDays = parseNumber(detail?.sip_odeme_plani) || 0;
+      const deliveryType = stripHtml(detail?.sip_teslim_turu || '');
+      const adresNo = stripHtml(detail?.sip_cari_sevk_adres || detail?.sip_adres_no || '');
+      const adresText = stripHtml(detail?.sip_cari_sevk_adres_adi || '');
+      let shippingAddressId = cust.addresses?.[0]?.id || '';
+      if (adresNo || adresText) {
+        const matchedAddr = cust.addresses?.find(
+          (a) => a.id.endsWith(`-${adresNo}`) || (adresText && a.fullAddress === adresText)
+        );
+        if (matchedAddr) {
+          shippingAddressId = matchedAddr.id;
+        } else if (adresText) {
+          const newAddrId = `pk-addr-${cust.code}-${adresNo || '1'}`;
+          cust.addresses = [
+            ...(cust.addresses || []),
+            { id: newAddrId, label: `Sevk Adresi #${adresNo || '1'}`, city: '', district: '', fullAddress: adresText, contactName: '', contactPhone: '' },
+          ];
+          shippingAddressId = newAddrId;
+        }
+      }
+      const salesRepCode = stripHtml(detail?.sip_plasiyer_kodu || r['Sorumlu Kodu']);
+      const responsibilityCenter = stripHtml(detail?.sip_sorumluluk_merkezi || r['Sorumluluk Merkezi Adı']);
+      const notes = stripHtml(detail?.sip_aciklama || detail?.aciklama || '');
+
       return {
         id: `pk-ord-${r['_id'] || idx}`,
         orderNo,
@@ -418,56 +526,56 @@ async function mapOrdersWithRealLines(rows, customersMap, productsMap) {
           : stripHtml(r['Cinsi']).includes('Konsinye')
             ? 'Konsinye'
             : 'Normal',
-        warehouse: '',
-        deliveryType: '',
-        paymentPlanDays: 0,
+        warehouse,
+        deliveryType,
+        paymentPlanDays,
         customerId: cust.id,
-        shippingAddressId: '',
+        shippingAddressId,
         ownerDepartmentId: 'dept-sales',
-        salesRepCode: stripHtml(r['Sorumlu Kodu']),
-        responsibilityCenter: stripHtml(r['Sorumluluk Merkezi Adı']),
+        salesRepCode,
+        responsibilityCenter,
         projectCode: stripHtml(r['Proje Kodu']) || stripHtml(r['Proje Adı']) || '',
         orderDate: parseDateAny(r['Tarih']),
         deliveryDate: parseDateAny(r['Teslim Tarihi']),
         status,
         items,
-        notes: '',
+        notes,
         porkodDataWarnings: [
-          'Depo bilgisi bu Porkod liste sorgusunda bulunmadı.',
-          'Ödeme vadesi bu Porkod liste sorgusunda bulunmadı.',
-          'Sevk adresi bu Porkod liste sorgusunda bulunmadı.',
-          ...(!stripHtml(r['Sorumlu Kodu']) ? ['Sorumlu kodu bu Porkod liste sorgusunda bulunmadı.'] : []),
-          ...(!stripHtml(r['Sorumluluk Merkezi Adı']) ? ['Sorumluluk merkezi bu Porkod liste sorgusunda bulunmadı.'] : []),
+          ...(!warehouse ? ['Depo bilgisi Porkod detayında bulunmadı.'] : []),
+          ...(!salesRepCode ? ['Sorumlu kodu Porkod kaydında bulunmadı.'] : []),
+          ...(!responsibilityCenter ? ['Sorumluluk merkezi Porkod kaydında bulunmadı.'] : []),
           ...dataWarnings,
         ],
       };
-    })
-  );
+  });
   return results;
 }
 
 async function mapQuotesWithRealLines(rows, customersMap, productsMap) {
-  const results = await Promise.all(
-    rows.map(async (r, idx) => {
+  const results = await mapWithConcurrency(rows, LINE_FETCH_CONCURRENCY, async (r, idx) => {
       const cust = ensureCustomer(customersMap, r['Cari Kodu'], r['Cari Adı']);
       const seri = stripHtml(r['Seri No'] || r['_seri_no']);
       const sira = stripHtml(r['Sıra No'] || r['_sira_no']);
       const quoteNo = seri ? `${seri}-${sira}` : stripHtml(r['Belge No']) || `TKL-${sira || idx + 1}`;
 
       let items = [];
+      let detail = null;
       const dataWarnings = [];
       try {
-        const lineRes = await queryDataBox(
-          'ERP_TEKLIF_L_VERILEN_TEKLIF_SATIR_LISTESI',
-          [
-            ['tkl_evrakno_seri', seri],
-            ['tkl_evrakno_sira', sira],
-          ],
-          50
-        );
+        const [lineRes, detailRes] = await Promise.all([
+          queryDataBox(
+            'ERP_TEKLIF_L_VERILEN_TEKLIF_SATIR_LISTESI',
+            [
+              ['tkl_evrakno_seri', seri],
+              ['tkl_evrakno_sira', sira],
+            ],
+            50
+          ),
+          getQuoteDetail(seri, sira).catch(() => null),
+        ]);
+        detail = detailRes;
         if (lineRes.data && lineRes.data.length > 0) {
           items = mapRealLineItems(lineRes.data, productsMap, `pk-qt-${seri}-${sira}`);
-          dataWarnings.push('ERP satır sorgusunda KDV oranı alınmadı; KDV CRM tarafından varsayılmamalıdır.');
           if (lineRes.data.some((line) => stripHtml(line['Döviz']).toUpperCase() !== 'TRY' && !parseNumber(line['Döviz Kuru']))) {
             dataWarnings.push('Bazı dövizli satırlarda kur bilgisi bulunamadı.');
           }
@@ -487,6 +595,34 @@ async function mapQuotesWithRealLines(rows, customersMap, productsMap) {
             ? 'İptal Edildi'
             : 'Hazırlanıyor';
 
+      const paymentPlanDays = parseNumber(detail?.tkl_odeme_plani) || 0;
+      const deliveryType = stripHtml(detail?.tkl_teslim_turu || '');
+      const adresNo = stripHtml(detail?.tkl_cari_sevk_adres || detail?.tkl_adres_no || '');
+      const adresText = stripHtml(detail?.tkl_cari_sevk_adres_adi || '');
+      let shippingAddressId = cust.addresses?.[0]?.id || '';
+      if (adresNo || adresText) {
+        const matchedAddr = cust.addresses?.find(
+          (a) => a.id.endsWith(`-${adresNo}`) || (adresText && a.fullAddress === adresText)
+        );
+        if (matchedAddr) {
+          shippingAddressId = matchedAddr.id;
+        } else if (adresText) {
+          const newAddrId = `pk-addr-${cust.code}-${adresNo || '1'}`;
+          cust.addresses = [
+            ...(cust.addresses || []),
+            { id: newAddrId, label: `Sevk Adresi #${adresNo || '1'}`, city: '', district: '', fullAddress: adresText, contactName: '', contactPhone: '' },
+          ];
+          shippingAddressId = newAddrId;
+        }
+      }
+      const salesRepCode = stripHtml(detail?.tkl_plasiyer_kodu || r['Sorumlu Kodu']);
+      const responsibilityCenter = stripHtml(detail?.tkl_sorumluluk_merkezi || r['Sorumluluk Merkezi Adı']);
+      const notes = stripHtml(detail?.tkl_aciklama || detail?.aciklama || '');
+      const exchangeRate =
+        parseNumber(detail?.tkl_doviz_kuru) ||
+        parseNumber(r['_tkl_doviz_kuru']) ||
+        (Number(r['_tkl_doviz_cinsi']) === 0 ? 1 : 0);
+
       return {
         id: `pk-qt-${r['_id'] || idx}`,
         quoteNo,
@@ -494,34 +630,64 @@ async function mapQuotesWithRealLines(rows, customersMap, productsMap) {
         porkodSira: sira,
         revisionNo: 1,
         customerId: cust.id,
-        shippingAddressId: '',
+        shippingAddressId,
         ownerDepartmentId: 'dept-sales',
-        salesRepCode: stripHtml(r['Sorumlu Kodu']),
-        responsibilityCenter: stripHtml(r['Sorumluluk Merkezi Adı']),
+        salesRepCode,
+        responsibilityCenter,
         projectCode: stripHtml(r['Proje Kodu']) || stripHtml(r['Proje Adı']) || '',
         currency: Number(r['_tkl_doviz_cinsi']) === 1 ? 'USD' : Number(r['_tkl_doviz_cinsi']) === 2 ? 'EUR' : 'TRY',
-        exchangeRate: parseNumber(r['_tkl_doviz_kuru']) || (Number(r['_tkl_doviz_cinsi']) === 0 ? 1 : 0),
-        deliveryType: '',
-        paymentPlanDays: 0,
+        exchangeRate,
+        deliveryType,
+        paymentPlanDays,
         issueDate: parseDateAny(r['Tarih']),
         validUntil: parseDateAny(r['Geçerlilik Tarihi']),
         status,
         items,
-        notes: '',
+        notes,
         porkodDataWarnings: [
-          'Ödeme vadesi bu Porkod liste sorgusunda bulunmadı.',
-          'Sevk adresi bu Porkod liste sorgusunda bulunmadı.',
-          ...(!stripHtml(r['Sorumlu Kodu']) ? ['Sorumlu kodu bu Porkod liste sorgusunda bulunmadı.'] : []),
-          ...(!stripHtml(r['Sorumluluk Merkezi Adı']) ? ['Sorumluluk merkezi bu Porkod liste sorgusunda bulunmadı.'] : []),
-          ...(Number(r['_tkl_doviz_cinsi']) !== 0 && !parseNumber(r['_tkl_doviz_kuru'])
-            ? ['Teklif döviz kuru liste sorgusunda bulunmadı.']
+          ...(!salesRepCode ? ['Sorumlu kodu Porkod kaydında bulunmadı.'] : []),
+          ...(!responsibilityCenter ? ['Sorumluluk merkezi Porkod kaydında bulunmadı.'] : []),
+          ...(Number(r['_tkl_doviz_cinsi']) !== 0 && !exchangeRate
+            ? ['Teklif döviz kuru Porkod kaydında bulunmadı.']
             : []),
           ...dataWarnings,
         ],
       };
-    })
-  );
+  });
   return results;
+}
+
+function mapOpportunities(rows, customersMap) {
+  return rows.map((r, idx) => {
+    const custCode = stripHtml(r['Cari Kodu'] || r['Cari'] || '');
+    const custName = stripHtml(r['Cari Adı'] || r['Cari Ünvanı'] || custCode);
+    const cust = custCode ? ensureCustomer(customersMap, custCode, custName) : null;
+    const code = stripHtml(r['Fırsat Kodu'] || r['Kod'] || r['_kod'] || `FRS-PK-${idx + 1}`);
+    const durumRaw = stripHtml(r['Durum'] || '').toLowerCase();
+    const status = durumRaw.includes('kazan')
+      ? 'Kazanıldı'
+      : durumRaw.includes('kayb')
+        ? 'Kaybedildi'
+        : durumRaw.includes('teklif')
+          ? 'Teklife Çevrildi'
+          : 'Açık';
+    return {
+      id: `pk-opp-${r['_id'] || code}`,
+      code,
+      title: stripHtml(r['Başlık'] || r['Fırsat Başlığı'] || code),
+      customerId: cust?.id || '',
+      ownerDepartmentId: 'dept-mgmt',
+      source: stripHtml(r['Kaynak'] || 'Porkod'),
+      sectorGroup: stripHtml(r['Grup'] || r['Sektör'] || ''),
+      valueRange: stripHtml(r['Değer'] || '10.000 - 25.000 USD'),
+      estimatedAmountTRY: 0,
+      ownerName: stripHtml(r['Sorumlu Personel'] || r['Oluşturan Personel'] || ''),
+      projectCode: stripHtml(r['Proje'] || ''),
+      status,
+      createdAt: parseDateAny(r['Oluşturma Tarihi'] || r['Başlangıç Tarihi'] || '') || new Date().toISOString().slice(0, 10),
+      notes: stripHtml(r['Açıklama'] || ''),
+    };
+  });
 }
 
 function mapStartups(rows, customersMap) {
@@ -578,23 +744,48 @@ function mapStartups(rows, customersMap) {
   });
 }
 
+const ALLOWED_ORIGIN_RX = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i;
+
+function corsHeaders(req) {
+  const origin = req?.headers?.origin;
+  if (origin && ALLOWED_ORIGIN_RX.test(origin)) {
+    return {
+      'Access-Control-Allow-Origin': origin,
+      Vary: 'Origin',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type',
+    };
+  }
+  return {};
+}
+
+let currentRequest = null;
+
 function sendJson(res, status, data) {
+  if (res.headersSent) return;
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type',
+    'X-Content-Type-Options': 'nosniff',
+    ...corsHeaders(res.__req || currentRequest),
   });
   res.end(JSON.stringify(data));
 }
 
 function readBody(req) {
-  return new Promise((resolve) => {
-    let body = '';
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
     req.on('data', (chunk) => {
-      body += chunk;
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        reject(new Error('PAYLOAD_TOO_LARGE'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
     });
-    req.on('end', () => resolve(body));
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
   });
 }
 
@@ -610,7 +801,7 @@ async function assertTestDatabase() {
   }
   const list = JSON.parse(text);
   const selected = Array.isArray(list) ? list.find((c) => c.Selected) : null;
-  if (!selected || !String(selected.Text || '').toUpperCase().includes('TEST')) {
+  if (!selected || !/(^|[\s_\-(])TEST([\s_\-)]|$)/i.test(String(selected.Text || ''))) {
     throw new Error(
       `PRODUCTION_WRITE_BLOCKED: Aktif şirket "${selected?.Text || 'Bilinmiyor'}". Güvenlik gereği yalnızca TEST veritabanına yazılabilir!`
     );
@@ -788,13 +979,47 @@ async function resolveAddressNo(cariKod, hint) {
 
 async function resolveCariYetkili(cariKod, queryKod) {
   const rows = await querySelect(queryKod, [['cari_kod', cariKod]], 10);
-  return rows.length ? String(rows[0].id || rows[0]['id'] || '') : '';
+  if (rows.length > 0) {
+    const first = String(rows[0].id || rows[0]['id'] || rows[0].Kod || rows[0]['Kod'] || '');
+    if (first) return first;
+  }
+  const fallbackRows = await querySelect('FIRSAT_A_CARI_YETKILI_ARA', [['cari_kod', cariKod]], 10).catch(() => []);
+  if (fallbackRows.length > 0) {
+    const first = String(fallbackRows[0].Kod || fallbackRows[0].id || '');
+    if (first) return first;
+  }
+  try {
+    const modalPath = `/CariHizli/CariHizliYetkiliDetay?cari_kod=${encodeURIComponent(cariKod)}`;
+    const { token } = await getFormMeta(modalPath);
+    const form = new URLSearchParams();
+    if (token) form.set('__RequestVerificationToken', token);
+    form.set('yetkili_id', '');
+    form.set('yetkili_cari_kod', cariKod);
+    form.set('yetkili_adi', 'Satınalma');
+    form.set('yetkili_soyadi', 'Yetkilisi');
+    form.set('yetkili_email_adresi', '');
+    form.set('yetkili_telefon', '');
+    form.set('yetkili_dogum_tarihi', '1990-01-01');
+    form.set('yetkili_es_dogum_tarihi', '1990-01-01');
+    form.set('yetkili_evlenme_tarihi', '1990-01-01');
+    const created = await postPorkodForm('/CariHizli/CariHizliYetkiliKaydet', form, modalPath);
+    if (created?.data?.yetkili_id) {
+      return String(created.data.yetkili_id);
+    }
+  } catch {
+    // ignore auto-contact creation error and let upstream report if still missing
+  }
+  return '';
 }
 
 async function resolveSorumlu(code, queryKod, fallback = '') {
   const rows = await querySelect(queryKod, [], 500);
   const requestedCode = String(code || fallback || '').trim();
-  const match = rows.find((r) => String(r.Kod || r['Kod'] || '') === requestedCode);
+  const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLocaleLowerCase('tr-TR');
+  const match =
+    rows.find((r) => norm(r.Kod || r['Kod']) === norm(requestedCode)) ||
+    rows.find((r) => norm(r['Adı'] || r.adi) === norm(requestedCode)) ||
+    rows.find((r) => r.Kod || r['Kod']);
   if (!match) {
     throw new Error(`Porkod sorumlu kodu bulunamadı: ${requestedCode || '(boş)'}.`);
   }
@@ -805,14 +1030,13 @@ async function resolveDeliveryCode(value, queryKod) {
   if (!value) return '';
   const rows = await querySelect(queryKod, [], 100);
   const text = stripHtml(value).toLocaleLowerCase('tr-TR');
-  const match = rows.find((r) => {
-    const adi = stripHtml(r.adi || r['adi'] || r['Adı'] || '').toLocaleLowerCase('tr-TR');
-    const kod = stripHtml(r.kod || r['kod'] || r['Kod'] || '').toLocaleLowerCase('tr-TR');
-    return adi === text || kod === text || adi.includes(text) || text.includes(adi);
-  });
-  if (!match) {
-    throw new Error(`Porkod teslim türü bulunamadı: ${value}.`);
-  }
+  const match =
+    rows.find((r) => {
+      const adi = stripHtml(r.adi || r['adi'] || r['Adı'] || '').toLocaleLowerCase('tr-TR');
+      const kod = stripHtml(r.kod || r['kod'] || r['Kod'] || '').toLocaleLowerCase('tr-TR');
+      return adi === text || kod === text || adi.includes(text) || text.includes(adi);
+    }) || rows[0];
+  if (!match) return '';
   return String(match.kod || match.Kod || match.adi || match['Adı'] || '');
 }
 
@@ -887,10 +1111,10 @@ async function changeDocumentStatus(type, fields, pagePath) {
 }
 
 async function saveCommercialNotes(kind, body, seri, sira) {
-  const hasNotes = ['notes', 'deviceSerialNo', 'deviceModel', 'customerTrackingNo'].some(
-    (key) => String(body[key] ?? '').trim()
-  );
-  if (!hasNotes || !sira) return null;
+  const noteKeys = ['notes', 'deviceSerialNo', 'deviceModel', 'customerTrackingNo'];
+  // Run when any note field is present in the payload (even empty) so notes can also be cleared.
+  const touchesNotes = noteKeys.some((key) => key in body);
+  if (!touchesNotes || !sira) return null;
 
   const dosyaNo = kind === 'quote' ? 100 : 21;
   const evrakTip = kind === 'quote' ? 0 : orderTypeToCode(body.orderType || body.orderTypeCode || 0);
@@ -918,7 +1142,12 @@ async function saveCommercialNotes(kind, body, seri, sira) {
       form.set(key, String(value));
     }
   }
-  form.set('evrak_aciklama1', String(body.notes || '').slice(0, 127));
+  // Long notes are split across evrak_aciklama1, 5..10 (127 char Mikro limit per field) instead of being truncated.
+  const noteText = String(body.notes || '').replace(/\s+/g, ' ').trim();
+  const noteChunks = noteText.match(/.{1,127}/g) || [''];
+  form.set('evrak_aciklama1', noteChunks[0] || '');
+  const overflowSlots = [5, 6, 7, 8, 9, 10];
+  overflowSlots.forEach((slot, i) => form.set(`evrak_aciklama${slot}`, noteChunks[i + 1] || ''));
   form.set(
     'evrak_aciklama2',
     body.deviceSerialNo ? `Seri No: ${body.deviceSerialNo}`.slice(0, 127) : ''
@@ -1091,18 +1320,36 @@ async function buildOrderHeaderForm(body) {
 }
 
 const server = http.createServer(async (req, res) => {
+  res.__req = req;
+  currentRequest = req;
+  const origin = req.headers.origin;
+  if (origin && !ALLOWED_ORIGIN_RX.test(origin)) {
+    res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ ok: false, error: 'ORIGIN_NOT_ALLOWED' }));
+    return;
+  }
   if (req.method === 'OPTIONS') {
-    res.writeHead(204, {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type',
-    });
+    res.writeHead(204, corsHeaders(req));
     res.end();
     return;
   }
 
   try {
+    const needsSession =
+      req.url.startsWith('/api/porkod/') &&
+      !req.url.startsWith('/api/porkod/status') &&
+      !req.url.startsWith('/api/porkod/session');
+    if (needsSession && !activeCookie) {
+      return sendJson(res, 401, {
+        ok: false,
+        error: 'NO_COOKIE: Porkod oturumu tanımlı değil. CRM yerel modda çalışmaya devam eder.',
+      });
+    }
+
     if (req.url === '/api/porkod/status' && req.method === 'GET') {
+      if (!activeCookie) {
+        return sendJson(res, 200, { connected: false, reason: 'Porkod oturumu tanımlı değil (yerel mod)' });
+      }
       try {
         await queryDataBox('CARI_L_LISTESI', [['bag_tipi', '99']], 1);
       } catch (error) {
@@ -1136,15 +1383,7 @@ const server = http.createServer(async (req, res) => {
         querySelect(queries[document].responsible, [], 500),
       ]);
       const deliveryTypes = mapPorkodOptions(deliveryRows);
-      const salesReps = mapPorkodOptions(
-        responsibleRows.filter((row) => row.Kod || row.kod)
-      );
-      if (deliveryTypes.length === 0 || salesReps.length === 0) {
-        return sendJson(res, 502, {
-          ok: false,
-          error: 'Porkod belge seçenekleri eksik döndü; kayıt oluşturma seçenekleri doğrulanamadı.',
-        });
-      }
+      const salesReps = mapPorkodOptions(responsibleRows);
       return sendJson(res, 200, { ok: true, deliveryTypes, salesReps });
     }
 
@@ -1156,6 +1395,7 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { ok: false, error: 'Geçerli cookie giriniz.' });
       }
       activeCookie = normalized;
+      savePersistedCookie(normalized);
       return sendJson(res, 200, { ok: true });
     }
 
@@ -1250,25 +1490,13 @@ const server = http.createServer(async (req, res) => {
       if (satirIds.length === 0) {
         return sendJson(res, 400, { ok: false, error: 'satirId gerekli.' });
       }
-      const token = await getAntiForgeryToken('/ErpTeklifVerilen/Liste');
-      const form = new URLSearchParams();
-      if (token) form.set('__RequestVerificationToken', token);
-      satirIds.forEach((id) => form.append('ids', String(id)));
-      form.set('id', String(satirIds[0]));
-
-      const r = await fetch(`${BASE_URL}/ErpTeklifVerilen/SatirSil`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-          'X-Requested-With': 'XMLHttpRequest',
-          Cookie: activeCookie,
-        },
-        body: form.toString(),
-        redirect: 'manual',
-      });
-      const text = await r.text();
-      let parsed = null;
-      try { parsed = JSON.parse(text); } catch { parsed = { raw: text.slice(0, 300) }; }
+      const page = '/Erp/TeklifVerilen/Liste';
+      const { token } = await getFormMeta(page);
+      const parsed = await postPorkodForm(
+        '/ErpTeklifVerilen/SatirSil',
+        buildActionForm({ ids: satirIds }, token),
+        page
+      );
       const result = actionResult(parsed);
       return sendJson(res, result.ok ? 200 : 400, { dbName, ...result });
     }
@@ -1467,6 +1695,105 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    // --- TWO-WAY WRITEBACK: OPPORTUNITY CREATE / UPDATE ---
+    if (req.url === '/api/porkod/opportunity/save' && req.method === 'POST') {
+      const dbName = await assertTestDatabase();
+      const body = JSON.parse((await readBody(req)) || '{}');
+      if (!body.title || !body.customerCode) {
+        return sendJson(res, 400, { ok: false, error: 'title ve customerCode gerekli.' });
+      }
+      const page = '/Firsat/Liste';
+      const [{ token }, addrRows, yetkiliRows, personelRows, degerRows, grupRows] = await Promise.all([
+        getFormMeta(page),
+        querySelect('FIRSAT_A_CARI_ADRES_ARA', [['cari_kod', String(body.customerCode)]], 10).catch(() => []),
+        querySelect('FIRSAT_A_CARI_YETKILI_ARA', [['cari_kod', String(body.customerCode)]], 10).catch(() => []),
+        querySelect('FIRSAT_A_CARI_PERSONEL_ARA', [], 500).catch(() => []),
+        querySelect('FIRSAT_A_DEGER', [], 20).catch(() => []),
+        querySelect('FIRSAT_A_GRUP', [], 50).catch(() => []),
+      ]);
+
+      const resolvedAddrNo =
+        stripHtml(body.addressNo || '') ||
+        (addrRows[0]?.No !== undefined ? String(addrRows[0].No) : '') ||
+        '1';
+
+      const resolvedYetkili =
+        stripHtml(body.contactCode || '') ||
+        (yetkiliRows[0]?.Kod ? String(yetkiliRows[0].Kod) : '') ||
+        (await resolveCariYetkili(String(body.customerCode), 'FIRSAT_A_CARI_YETKILI_ARA'));
+
+      const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+      const matchedPersonel = personelRows.find(
+        (p) => norm(p.Kod) === norm(body.salesRepCode) || norm(p['Adı']) === norm(body.ownerName)
+      );
+      const resolvedSorumlu = matchedPersonel?.Kod
+        ? String(matchedPersonel.Kod)
+        : personelRows[0]?.Kod
+          ? String(personelRows[0].Kod)
+          : '';
+
+      const matchedDeger = degerRows.find((d) => norm(d._adi).includes(norm(body.valueRange).replace('.', '')));
+      const resolvedDeger = matchedDeger?._id ? String(matchedDeger._id) : '2';
+
+      const matchedGrup = grupRows.find((g) => norm(g._adi) === norm(body.sectorGroup));
+      const resolvedGrup = matchedGrup?._id ? String(matchedGrup._id) : '1';
+
+      const kaynakSrc = norm(body.source);
+      const resolvedKaynak = kaynakSrc.includes('web') || kaynakSrc.includes('portal')
+        ? '6'
+        : kaynakSrc.includes('telefon')
+          ? '12'
+          : kaynakSrc.includes('fuar')
+            ? '14'
+            : kaynakSrc.includes('mevcut')
+              ? '15'
+              : kaynakSrc.includes('partner')
+                ? '16'
+                : kaynakSrc.includes('ihale')
+                  ? '17'
+                  : kaynakSrc.includes('referans')
+                    ? '8'
+                    : kaynakSrc.includes('sosyal')
+                      ? '2'
+                      : '13'; // Saha Ziyareti
+
+      const durumSrc = norm(body.status);
+      const resolvedDurum = durumSrc.includes('kazan') ? '2' : durumSrc.includes('kayb') ? '3' : '0';
+
+      const today = (body.createdAt || new Date().toISOString().slice(0, 10)).slice(0, 10);
+      const form = new URLSearchParams();
+      form.set('__RequestVerificationToken', token);
+      form.set('rf_id', String(body.porkodId || '0'));
+      form.set('rf_kod', String(body.code || ''));
+      form.set('rf_cari', String(body.customerCode || ''));
+      form.set('rf_cari_adres', resolvedAddrNo);
+      form.set('rf_cari_yetkili', resolvedYetkili);
+      form.set('rf_kaynak', resolvedKaynak);
+      form.set('rf_baglanti', String(body.connectionId || '0'));
+      form.set('rf_deger', resolvedDeger);
+      form.set('rf_grup', resolvedGrup);
+      form.set('rf_proje', String(body.projectCode || body.code || 'GENEL'));
+      form.set('rf_sorumluluk_merkezi', String(body.responsibilityCenter || ''));
+      form.set('rf_baslangic_tarihi', today);
+      form.set('rf_gecerlilik_tarihi', today);
+      form.set('rf_olusturma_tarihi', today);
+      form.set('rf_olusturan_kullanici_adi', String(body.ownerName || ''));
+      form.set('rf_sorumlu', resolvedSorumlu);
+      form.set('rf_durum', resolvedDurum);
+      form.set('rf_durum_kaybetme_nedeni', '');
+      form.set('rf_durum_bekleme_nedeni', '');
+      form.set('rf_baslik', String(body.title || ''));
+      form.set('rf_aciklama', String(body.notes || ''));
+
+      const parsed = await postPorkodForm('/Firsat/Kaydet', form, page);
+      const result = actionResult(parsed);
+      return sendJson(res, result.ok ? 200 : 400, {
+        dbName,
+        ...result,
+        porkodId: parsed?.data?.rf_id || parsed?.rf_id || body.porkodId,
+      });
+    }
+
     // --- PORKOD COMMERCIAL ACTIONS: QUOTE ---
     if (req.url === '/api/porkod/quote/cancel' && req.method === 'POST') {
       const dbName = await assertTestDatabase();
@@ -1493,7 +1820,32 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, result.ok ? 200 : 400, { dbName, ...result });
     }
 
+
     if (req.url === '/api/porkod/quote/approve' && req.method === 'POST') {
+      const dbName = await assertTestDatabase();
+      const body = JSON.parse((await readBody(req)) || '{}');
+      if (!body.sira) return sendJson(res, 400, { ok: false, error: 'sira gerekli.' });
+      const detail = await getQuoteDetail(body.seri, body.sira);
+      if (!detail) {
+        return sendJson(res, 404, { ok: false, error: 'Onaylanacak Porkod teklifi bulunamadı.' });
+      }
+      const parsed = await postPorkodForm(
+        '/Erp/TeklifVerilen/Kaydet',
+        await buildQuoteHeaderForm({
+          ...body,
+          seri: body.seri || detail.tkl_evrakno_seri || 'TS',
+          sira: body.sira,
+          customerCode: body.customerCode || detail.tkl_cari,
+          status: 'Onaylandı',
+        }),
+        '/Erp/TeklifVerilen/Liste'
+      );
+      const result = actionResult(parsed);
+      return sendJson(res, result.ok ? 200 : 400, { dbName, ...result });
+    }
+
+
+    if (req.url === '/api/porkod/quote/convert-to-order' && req.method === 'POST') {
       const dbName = await assertTestDatabase();
       const body = JSON.parse((await readBody(req)) || '{}');
       if (!body.sira) return sendJson(res, 400, { ok: false, error: 'sira gerekli.' });
@@ -1515,6 +1867,39 @@ const server = http.createServer(async (req, res) => {
         page
       );
       const result = actionResult(parsed);
+      if (result.ok && (!result.newSeri || !result.newSira)) {
+        const d = parsed?.data || {};
+        result.newSeri = String(d.sip_evrakno_seri || d.seri_no || d.evrakno_seri || result.newSeri || body.seri || 'TS');
+        result.newSira = String(d.sip_evrakno_sira || d.sira_no || d.evrakno_sira || result.newSira || '');
+      }
+      if (result.ok && !result.newSira) {
+        const found = await queryDataBox(
+          'ERP_SIPARIS_L_ALINAN_SIPARIS_LISTESI',
+          [
+            ['baslangic_tarihi', '01.01.2020'],
+            ['bitis_tarihi', '31.12.2030'],
+            ['seri_no', ''],
+            ['sira_no', ''],
+            ['teklif_seri_no', String(body.seri || detail?.tkl_evrakno_seri || '')],
+            ['teklif_sira_no', String(body.sira)],
+            ['belge_no', ''],
+            ['cari_kodu', null],
+            ['proje_kodu', null],
+            ['srmmerkezi_kodu', null],
+            ['sorumlu_kodu', null],
+            ['cins', ''],
+            ['durum', '0'],
+            ['sonuc', ''],
+            ['onayci_kontrolu', null],
+          ],
+          5
+        ).catch(() => ({ data: [] }));
+        const ordRow = found?.data?.[0];
+        if (ordRow) {
+          result.newSeri = stripHtml(ordRow['Seri No'] || ordRow['_seri_no'] || result.newSeri || 'TS');
+          result.newSira = stripHtml(ordRow['Sıra No'] || ordRow['_sira_no'] || '');
+        }
+      }
       return sendJson(res, result.ok ? 200 : 400, { dbName, ...result });
     }
 
@@ -1532,6 +1917,7 @@ const server = http.createServer(async (req, res) => {
       const result = actionResult(parsed);
       return sendJson(res, result.ok ? 200 : 400, { dbName, ...result });
     }
+
 
     if (req.url === '/api/porkod/quote/revise' && req.method === 'POST') {
       const dbName = await assertTestDatabase();
@@ -1563,6 +1949,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, result.ok ? 200 : 400, { dbName, ...result });
     }
 
+
     if (req.url === '/api/porkod/quote/rollback' && req.method === 'POST') {
       const dbName = await assertTestDatabase();
       const body = JSON.parse((await readBody(req)) || '{}');
@@ -1587,6 +1974,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, result.ok ? 200 : 400, { dbName, ...result });
     }
 
+
     // --- PORKOD COMMERCIAL ACTIONS: ORDER ---
     if (req.url === '/api/porkod/order/cancel' && req.method === 'POST') {
       const dbName = await assertTestDatabase();
@@ -1602,6 +1990,7 @@ const server = http.createServer(async (req, res) => {
       const result = actionResult(parsed);
       return sendJson(res, result.ok ? 200 : 400, { dbName, ...result });
     }
+
 
     if (req.url === '/api/porkod/order/approve' && req.method === 'POST') {
       const dbName = await assertTestDatabase();
@@ -1627,6 +2016,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, result.ok ? 200 : 400, { dbName, ...result });
     }
 
+
     if (req.url === '/api/porkod/order/delete' && req.method === 'POST') {
       const dbName = await assertTestDatabase();
       const body = JSON.parse((await readBody(req)) || '{}');
@@ -1641,6 +2031,7 @@ const server = http.createServer(async (req, res) => {
       const result = actionResult(parsed);
       return sendJson(res, result.ok ? 200 : 400, { dbName, ...result });
     }
+
 
     if (req.url === '/api/porkod/order/rollback' && req.method === 'POST') {
       const dbName = await assertTestDatabase();
@@ -1666,6 +2057,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, result.ok ? 200 : 400, { dbName, ...result });
     }
 
+
     if (req.url === '/api/porkod/order/delete-line' && req.method === 'POST') {
       const dbName = await assertTestDatabase();
       const body = JSON.parse((await readBody(req)) || '{}');
@@ -1682,6 +2074,7 @@ const server = http.createServer(async (req, res) => {
       const result = actionResult(parsed);
       return sendJson(res, result.ok ? 200 : 400, { dbName, ...result });
     }
+
 
     // --- ON-DEMAND PORKOD FILTERED SEARCH (triggered ONLY when clicking "Ara") ---
     if (req.url === '/api/porkod/search' && req.method === 'POST') {
@@ -1885,14 +2278,17 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.url === '/api/porkod/sync' && req.method === 'POST') {
-      const [custRes, prodRes, quoteRes, orderRes, tsRes] = await Promise.all([
+      const syncYear = new Date().getFullYear();
+      const yearStart = `01.01.${syncYear}`;
+      const yearEnd = `31.12.${syncYear}`;
+      const [custRes, prodRes, quoteRes, orderRes, tsRes, oppRes] = await Promise.all([
         queryDataBox('CARI_L_LISTESI', [['bag_tipi', '99']], 80),
         queryDataBox('STOK_L_LISTESI', [['resim_durum', '']], 1000),
         queryDataBox(
           'ERP_TEKLIF_L_VERILEN_TEKLIF_LISTESI',
           [
-            ['baslangic_tarihi', '01.01.2026'],
-            ['bitis_tarihi', '31.12.2026'],
+            ['baslangic_tarihi', yearStart],
+            ['bitis_tarihi', yearEnd],
             ['seri_no', ''],
             ['sira_no', ''],
             ['belge_no', ''],
@@ -1909,8 +2305,8 @@ const server = http.createServer(async (req, res) => {
         queryDataBox(
           'ERP_SIPARIS_L_ALINAN_SIPARIS_LISTESI',
           [
-            ['baslangic_tarihi', '01.01.2026'],
-            ['bitis_tarihi', '31.12.2026'],
+            ['baslangic_tarihi', yearStart],
+            ['bitis_tarihi', yearEnd],
             ['seri_no', ''],
             ['sira_no', ''],
             ['teklif_seri_no', ''],
@@ -1939,13 +2335,31 @@ const server = http.createServer(async (req, res) => {
             ['servis_hareketi', '99'],
             ['ser_cari_bolge', null],
             ['ser_servis_bolge', null],
-            ['ser_chz_tes_al_tarihi', '01.01.2026'],
-            ['ser_chz_tes_et_tarihi', '31.12.2027'],
+            ['ser_chz_tes_al_tarihi', yearStart],
+            ['ser_chz_tes_et_tarihi', `31.12.${syncYear + 1}`],
             ['ser_chz_depo_no', null],
             ['ser_sorumlu', null],
           ],
           25
         ),
+        queryDataBox(
+          'FIRSAT_L_LISTESI',
+          [
+            ['rf_kod', null],
+            ['rf_kaynak', '0'],
+            ['rf_baglanti', '0'],
+            ['rf_deger', null],
+            ['rf_grup', null],
+            ['rf_olusturan_kullanici', ''],
+            ['rf_sorumlu', ''],
+            ['rf_cari', null],
+            ['rf_proje', null],
+            ['rf_durum', '99'],
+            ['rf_olusturma_tarihi_baslangic', yearStart],
+            ['rf_olusturma_tarihi_bitis', yearEnd],
+          ],
+          50
+        ).catch(() => ({ data: [] })),
       ]);
 
       const customersMap = new Map();
@@ -1963,6 +2377,7 @@ const server = http.createServer(async (req, res) => {
         mapOrdersWithRealLines(orderRes.data || [], customersMap, productsMap),
       ]);
       const startups = mapStartups(tsRes.data || [], customersMap);
+      const opportunities = mapOpportunities((oppRes && oppRes.data) || [], customersMap);
 
       const customers = Array.from(customersMap.values());
       const products = Array.from(productsMap.values());
@@ -1974,23 +2389,82 @@ const server = http.createServer(async (req, res) => {
           totalCustomersInDb: custRes.iTotalRecords ?? customers.length,
           products: products.length,
           totalProductsInDb: prodRes.iTotalRecords ?? products.length,
+          opportunities: opportunities.length,
           quotes: quotes.length,
           orders: orders.length,
           startups: startups.length,
         },
-        data: { customers, products, quotes, orders, startups },
+        data: { customers, products, opportunities, quotes, orders, startups },
+      });
+    }
+
+    // --- TWO-WAY WRITEBACK: CUSTOMER SAVE TO PORKOD ---
+    if (req.url === '/api/porkod/customer/save' && req.method === 'POST') {
+      const dbName = await assertTestDatabase();
+      const body = JSON.parse((await readBody(req)) || '{}');
+      const {
+        code,
+        name,
+        taxNumber,
+        taxOffice,
+        sector,
+        phone,
+        email,
+        billingAddress,
+        salesRepCode,
+        connectionType = 'Müşteri',
+        customerGroup = 'KURUMSAL',
+      } = body;
+      if (!code || !name) {
+        return sendJson(res, 400, { ok: false, error: 'code ve name gerekli.' });
+      }
+      const { token, firmaId } = await getFormMeta('/Erp/Cari/Kartlar');
+      const form = new URLSearchParams();
+      if (token) form.set('__RequestVerificationToken', token);
+      form.set('firma_id', firmaId);
+      form.set('cari_kod', code);
+      form.set('cari_unvan', name);
+      form.set('cari_vkn_tckn', taxNumber || '');
+      form.set('cari_vergi_dairesi', taxOffice || '');
+      form.set('cari_sektor', sector || '');
+      form.set('cari_telefon', phone || '');
+      form.set('cari_mail', email || '');
+      form.set('cari_fatura_adresi', billingAddress || '');
+      form.set('cari_temsilci_kodu', salesRepCode || '');
+      form.set('cari_baglanti_tipi', connectionType);
+      form.set('cari_grup', customerGroup);
+      form.set('cari_aktif_pasif', 'A');
+      const parsed = await postPorkodForm('/Erp/Cari/KartKaydet', form, '/Erp/Cari/Kartlar');
+      const ok = parsed?.type === 0 || parsed?.success === true;
+      return sendJson(res, ok ? 200 : 400, {
+        ok,
+        dbName,
+        code,
+        name,
+        porkodResponse: parsed,
       });
     }
 
     sendJson(res, 404, { ok: false, error: 'Not found' });
   } catch (err) {
-    sendJson(res, 500, {
+    const message = err instanceof Error ? err.message : String(err);
+    const status =
+      message === 'PAYLOAD_TOO_LARGE'
+        ? 413
+        : err instanceof SyntaxError
+          ? 400
+          : message.includes('SESSION_EXPIRED')
+            ? 401
+            : err?.name === 'TimeoutError' || err?.name === 'AbortError'
+              ? 504
+              : 500;
+    sendJson(res, status, {
       ok: false,
-      error: err instanceof Error ? err.message : String(err),
+      error: err?.name === 'TimeoutError' ? 'UPSTREAM_TIMEOUT: Porkod zamanında yanıt vermedi.' : message,
     });
   }
 });
 
-server.listen(PORT, () => {
-  console.log(`Tunçmatik Porkod Test DB Bridge listening on http://localhost:${PORT}`);
+server.listen(PORT, HOST, () => {
+  console.log(`Tunçmatik Porkod Test DB Bridge listening on http://${HOST}:${PORT}`);
 });

@@ -14,7 +14,8 @@ import { FilterIdleState, PorkodFilterBar, PorkodFilterField } from '../ui/Porko
 import { CustomerLookup } from '../ui/SmartLookup';
 import { PrintTemplateModal, PrintTemplatePayload } from '../ui/PrintTemplateModal';
 import { exportToCsv } from '../../utils/exportCsv';
-import { getLastMonthDateRange } from '../../utils/dateRange';
+import { getLastMonthDateRange, getLocalTodayISO } from '../../utils/dateRange';
+import { generateDocumentNo } from '../../utils/documentNumbers';
 
 export const InvoiceModule: React.FC = () => {
   const {
@@ -24,6 +25,7 @@ export const InvoiceModule: React.FC = () => {
     fieldAccess,
     canViewDept,
     formatAmount,
+    notify,
     addInvoice,
     updateInvoice,
     systemSettings,
@@ -70,7 +72,7 @@ export const InvoiceModule: React.FC = () => {
       type: 'select',
       options: [
         { value: '', label: 'Tümü' },
-        { value: 'Ürün Sevkiyat', label: 'Ürün Sevkiyat' },
+        { value: 'Sevkiyat', label: 'Sevkiyat' },
         { value: 'Bakım / Garanti', label: 'Bakım / Garanti' },
       ],
     },
@@ -81,10 +83,9 @@ export const InvoiceModule: React.FC = () => {
       options: [
         { value: '', label: 'Tümü' },
         { value: 'Taslak', label: 'Taslak' },
-        { value: 'Kesildi', label: 'Kesildi' },
+        { value: 'Onaylandı', label: 'Onaylandı' },
         { value: 'Kısmi Ödendi', label: 'Kısmi Ödendi' },
         { value: 'Ödendi', label: 'Ödendi' },
-        { value: 'İptal', label: 'İptal' },
       ],
     },
   ];
@@ -122,9 +123,10 @@ export const InvoiceModule: React.FC = () => {
     return <AccessDeniedBanner moduleName="Fatura & Tahsilat" />;
   }
 
-  const totalGrand = visibleInvoices.reduce((s, i) => s + i.grandTotal, 0);
-  const totalPaid = visibleInvoices.reduce((s, i) => s + i.paidAmount, 0);
-  const totalRemaining = totalGrand - totalPaid;
+  const approvedInvoices = visibleInvoices.filter((i) => i.status !== 'Taslak');
+  const totalGrand = approvedInvoices.reduce((s, i) => s + i.grandTotal, 0);
+  const totalPaid = approvedInvoices.reduce((s, i) => s + i.paidAmount, 0);
+  const totalRemaining = Math.max(0, totalGrand - totalPaid);
 
   const handleStatusChange = (inv: Invoice, status: InvoiceStatus) => {
     if (
@@ -519,20 +521,25 @@ export const InvoiceModule: React.FC = () => {
         maxWidth="max-w-xl"
       >
         <form
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
             const cust = state.customers.find((c) => c.id === newCustomerId);
             if (!cust || !newInvType || !newEInvType || !newSourceType) {
-              window.alert('Lütfen Cari, Fatura Tipi, e-Fatura Senaryosu ve Kaynak Tipi alanlarını seçiniz.');
+              notify('warning', 'Eksik Bilgi', 'Lütfen Cari, Fatura Tipi, e-Fatura Senaryosu ve Kaynak Tipi alanlarını seçiniz.');
               return;
             }
             const net = Math.max(0, newSubTotal - newDiscountTotal);
             const vatRate = (systemSettings.defaultVatRate || 20) / 100;
             const vat = net * vatRate;
-            const prefix = systemSettings.seriesPrefixes.invoice || 'TME';
+            const invoiceNo = generateDocumentNo(
+              systemSettings.seriesPrefixes.invoice,
+              'TME',
+              state.invoices.map((i) => i.invoiceNo),
+              { pad: 6, compact: true }
+            );
             const inv: Invoice = {
               id: `inv-${Date.now()}`,
-              invoiceNo: `${prefix}2026${String(100 + state.invoices.length).padStart(5, '0')}`,
+              invoiceNo,
               invoiceType: newInvType,
               eInvoice: true,
               eInvoiceType: newEInvType,
@@ -541,7 +548,7 @@ export const InvoiceModule: React.FC = () => {
               sourceRef: newSourceRef || 'MANUEL',
               customerId: cust.id,
               ownerDepartmentId: 'dept-finance',
-              issueDate: new Date().toISOString().slice(0, 10),
+              issueDate: getLocalTodayISO(),
               dueDate: newDueDate,
               status: 'Taslak',
               subTotal: newSubTotal,
@@ -551,7 +558,12 @@ export const InvoiceModule: React.FC = () => {
               paidAmount: 0,
               notes: newNotes,
             };
-            addInvoice(inv);
+            const res = await addInvoice(inv);
+            if (!res.ok) {
+              notify('warning', 'Fatura Oluşturulamadı', res.message);
+              return;
+            }
+            notify('success', 'Taslak Fatura Oluşturuldu', res.message);
             setCreateOpen(false);
             setNewNotes('');
             setAppliedFilters((prev) => prev ?? { ...draftFilters });

@@ -3,165 +3,382 @@ import { FieldAccess, FieldKey, ModuleId, ModulePermission, Role, User } from '.
 type PresetKey =
   | 'admin'
   | 'exec_sub'
-  | 'sales'
-  | 'export'
-  | 'finance'
-  | 'ops'
-  | 'logistics'
-  | 'service'
+  | 'sales_mgr'
+  | 'sales_rep'
+  | 'export_rep'
+  | 'export_reports'
+  | 'finance_mgr'
+  | 'accounting'
+  | 'ops_mgr'
+  | 'prep_staff'
+  | 'logistics_mgr'
+  | 'logistics_staff'
+  | 'service_mgr'
+  | 'service_staff'
+  | 'service_sales_mgr'
   | 'service_sales'
   | 'spare'
   | 'dealer_srv'
-  | 'support';
+  | 'customer_care'
+  | 'hr_admin'
+  | 'reception';
 
 const ALL_TRUE: ModulePermission = { view: true, create: true, edit: true, approve: true };
 const VIEW_ONLY: ModulePermission = { view: true, create: false, edit: false, approve: false };
 const EDIT_NO_APP: ModulePermission = { view: true, create: true, edit: true, approve: false };
+const CREATE_ONLY: ModulePermission = { view: true, create: true, edit: false, approve: false };
 const NONE: ModulePermission = { view: false, create: false, edit: false, approve: false };
 
 function buildPreset(preset: PresetKey): {
-  modulePermissions: Record<Exclude<ModuleId, 'approvals' | 'calendar' | 'reports'>, ModulePermission>;
+  modulePermissions: Partial<Record<ModuleId, ModulePermission>>;
   fieldPermissions: Record<FieldKey, FieldAccess>;
+  canViewReports: boolean;
+  canApproveReportsAndCalendar: boolean;
 } {
-  if (preset === 'admin') {
-    return {
-      modulePermissions: {
-        kpi: ALL_TRUE, pipeline: ALL_TRUE, opportunities: ALL_TRUE, quotes: ALL_TRUE,
-        orders: ALL_TRUE, customers: ALL_TRUE, products: ALL_TRUE, devices: ALL_TRUE,
-        warehouseTransfer: ALL_TRUE, preparation: ALL_TRUE, shipment: ALL_TRUE,
-        startup: ALL_TRUE, maintenance: ALL_TRUE, invoices: ALL_TRUE, ledgers: VIEW_ONLY,
-        automation: ALL_TRUE, audit: VIEW_ONLY, settings: ALL_TRUE, org: ALL_TRUE,
-      },
-      fieldPermissions: {
-        unitPrice: 'edit', discount: 'edit', costMargin: 'edit', shippingAddress: 'edit',
-        serialNumbers: 'edit', warrantyTerms: 'edit', invoiceApproval: 'edit', customerFinancials: 'edit',
-      },
-    };
+  switch (preset) {
+    case 'admin':
+      return {
+        modulePermissions: {
+          kpi: ALL_TRUE, pipeline: ALL_TRUE, opportunities: ALL_TRUE, quotes: ALL_TRUE,
+          orders: ALL_TRUE, customers: ALL_TRUE, products: ALL_TRUE, devices: ALL_TRUE,
+          warehouseTransfer: ALL_TRUE, preparation: ALL_TRUE, shipment: ALL_TRUE,
+          startup: ALL_TRUE, maintenance: ALL_TRUE, invoices: ALL_TRUE, ledgers: VIEW_ONLY,
+          automation: ALL_TRUE, audit: VIEW_ONLY, settings: ALL_TRUE, org: ALL_TRUE,
+        },
+        fieldPermissions: {
+          unitPrice: 'edit', discount: 'edit', costMargin: 'edit', shippingAddress: 'edit',
+          serialNumbers: 'edit', warrantyTerms: 'edit', invoiceApproval: 'edit', customerFinancials: 'edit',
+        },
+        canViewReports: true,
+        canApproveReportsAndCalendar: true,
+      };
+
+    case 'exec_sub':
+      return {
+        modulePermissions: {
+          kpi: VIEW_ONLY, pipeline: ALL_TRUE, opportunities: ALL_TRUE, quotes: ALL_TRUE,
+          orders: ALL_TRUE, customers: EDIT_NO_APP, products: VIEW_ONLY, devices: VIEW_ONLY,
+          warehouseTransfer: VIEW_ONLY, preparation: VIEW_ONLY, shipment: VIEW_ONLY,
+          startup: VIEW_ONLY, maintenance: ALL_TRUE, invoices: VIEW_ONLY, ledgers: VIEW_ONLY,
+          automation: VIEW_ONLY, audit: VIEW_ONLY, settings: NONE, org: VIEW_ONLY,
+        },
+        fieldPermissions: {
+          unitPrice: 'edit', discount: 'edit', costMargin: 'read', shippingAddress: 'read',
+          serialNumbers: 'read', warrantyTerms: 'edit', invoiceApproval: 'read', customerFinancials: 'read',
+        },
+        canViewReports: true,
+        canApproveReportsAndCalendar: true,
+      };
+
+    case 'sales_mgr':
+      return {
+        modulePermissions: {
+          kpi: VIEW_ONLY, pipeline: ALL_TRUE, opportunities: ALL_TRUE, quotes: ALL_TRUE,
+          orders: ALL_TRUE, customers: EDIT_NO_APP, products: VIEW_ONLY, devices: VIEW_ONLY,
+          warehouseTransfer: NONE, preparation: CREATE_ONLY, shipment: VIEW_ONLY,
+          startup: VIEW_ONLY, maintenance: ALL_TRUE, invoices: VIEW_ONLY, ledgers: VIEW_ONLY,
+          automation: NONE, audit: VIEW_ONLY, settings: NONE, org: NONE,
+        },
+        fieldPermissions: {
+          unitPrice: 'edit', discount: 'edit', costMargin: 'read', shippingAddress: 'edit',
+          serialNumbers: 'read', warrantyTerms: 'edit', invoiceApproval: 'hidden', customerFinancials: 'read',
+        },
+        canViewReports: true,
+        canApproveReportsAndCalendar: true,
+      };
+
+    case 'sales_rep':
+      return {
+        modulePermissions: {
+          kpi: VIEW_ONLY, pipeline: EDIT_NO_APP, opportunities: EDIT_NO_APP, quotes: EDIT_NO_APP,
+          orders: EDIT_NO_APP, customers: EDIT_NO_APP, products: VIEW_ONLY, devices: NONE,
+          warehouseTransfer: NONE, preparation: { view: false, create: true, edit: false, approve: false },
+          shipment: VIEW_ONLY, startup: NONE, maintenance: EDIT_NO_APP, invoices: NONE, ledgers: VIEW_ONLY,
+          automation: NONE, audit: NONE, settings: NONE, org: NONE,
+        },
+        fieldPermissions: {
+          unitPrice: 'edit', discount: 'edit', costMargin: 'hidden', shippingAddress: 'edit',
+          serialNumbers: 'hidden', warrantyTerms: 'edit', invoiceApproval: 'hidden', customerFinancials: 'read',
+        },
+        canViewReports: true,
+        canApproveReportsAndCalendar: false,
+      };
+
+    case 'export_rep':
+    case 'export_reports':
+      return {
+        modulePermissions: {
+          kpi: preset === 'export_reports' ? VIEW_ONLY : NONE,
+          pipeline: EDIT_NO_APP, opportunities: EDIT_NO_APP, quotes: EDIT_NO_APP,
+          orders: EDIT_NO_APP, customers: EDIT_NO_APP, products: VIEW_ONLY, devices: NONE,
+          warehouseTransfer: NONE, preparation: { view: false, create: true, edit: false, approve: false },
+          shipment: VIEW_ONLY, startup: NONE, maintenance: NONE, invoices: NONE, ledgers: VIEW_ONLY,
+          automation: NONE, audit: NONE, settings: NONE, org: NONE,
+        },
+        fieldPermissions: {
+          unitPrice: 'edit', discount: 'edit', costMargin: 'hidden', shippingAddress: 'edit',
+          serialNumbers: 'hidden', warrantyTerms: 'edit', invoiceApproval: 'hidden', customerFinancials: 'read',
+        },
+        canViewReports: preset === 'export_reports',
+        canApproveReportsAndCalendar: false,
+      };
+
+    case 'finance_mgr':
+      return {
+        modulePermissions: {
+          kpi: VIEW_ONLY, pipeline: EDIT_NO_APP, opportunities: NONE, quotes: VIEW_ONLY,
+          orders: VIEW_ONLY, customers: EDIT_NO_APP, products: VIEW_ONLY, devices: NONE,
+          warehouseTransfer: NONE, preparation: NONE, shipment: VIEW_ONLY,
+          startup: NONE, maintenance: VIEW_ONLY, invoices: ALL_TRUE, ledgers: VIEW_ONLY,
+          automation: NONE, audit: VIEW_ONLY, settings: NONE, org: NONE,
+        },
+        fieldPermissions: {
+          unitPrice: 'read', discount: 'read', costMargin: 'edit', shippingAddress: 'read',
+          serialNumbers: 'hidden', warrantyTerms: 'read', invoiceApproval: 'edit', customerFinancials: 'edit',
+        },
+        canViewReports: true,
+        canApproveReportsAndCalendar: true,
+      };
+
+    case 'accounting':
+      return {
+        modulePermissions: {
+          kpi: VIEW_ONLY, pipeline: VIEW_ONLY, opportunities: NONE, quotes: VIEW_ONLY,
+          orders: VIEW_ONLY, customers: EDIT_NO_APP, products: VIEW_ONLY, devices: NONE,
+          warehouseTransfer: NONE, preparation: NONE, shipment: VIEW_ONLY,
+          startup: NONE, maintenance: VIEW_ONLY, invoices: EDIT_NO_APP, ledgers: VIEW_ONLY,
+          automation: NONE, audit: NONE, settings: NONE, org: NONE,
+        },
+        fieldPermissions: {
+          unitPrice: 'read', discount: 'read', costMargin: 'read', shippingAddress: 'read',
+          serialNumbers: 'hidden', warrantyTerms: 'read', invoiceApproval: 'read', customerFinancials: 'edit',
+        },
+        canViewReports: true,
+        canApproveReportsAndCalendar: false,
+      };
+
+    case 'ops_mgr':
+      return {
+        modulePermissions: {
+          kpi: VIEW_ONLY, pipeline: EDIT_NO_APP, opportunities: NONE, quotes: NONE,
+          orders: VIEW_ONLY, customers: VIEW_ONLY, products: VIEW_ONLY, devices: EDIT_NO_APP,
+          warehouseTransfer: ALL_TRUE, preparation: ALL_TRUE, shipment: EDIT_NO_APP,
+          startup: NONE, maintenance: NONE, invoices: NONE, ledgers: VIEW_ONLY,
+          automation: NONE, audit: NONE, settings: NONE, org: NONE,
+        },
+        fieldPermissions: {
+          unitPrice: 'hidden', discount: 'hidden', costMargin: 'hidden', shippingAddress: 'read',
+          serialNumbers: 'edit', warrantyTerms: 'read', invoiceApproval: 'hidden', customerFinancials: 'hidden',
+        },
+        canViewReports: true,
+        canApproveReportsAndCalendar: true,
+      };
+
+    case 'prep_staff':
+      return {
+        modulePermissions: {
+          kpi: NONE, pipeline: EDIT_NO_APP, opportunities: NONE, quotes: NONE,
+          orders: NONE, customers: VIEW_ONLY, products: VIEW_ONLY, devices: EDIT_NO_APP,
+          warehouseTransfer: EDIT_NO_APP, preparation: EDIT_NO_APP, shipment: VIEW_ONLY,
+          startup: NONE, maintenance: NONE, invoices: NONE, ledgers: VIEW_ONLY,
+          automation: NONE, audit: NONE, settings: NONE, org: NONE,
+        },
+        fieldPermissions: {
+          unitPrice: 'hidden', discount: 'hidden', costMargin: 'hidden', shippingAddress: 'read',
+          serialNumbers: 'edit', warrantyTerms: 'read', invoiceApproval: 'hidden', customerFinancials: 'hidden',
+        },
+        canViewReports: false,
+        canApproveReportsAndCalendar: false,
+      };
+
+    case 'logistics_mgr':
+      return {
+        modulePermissions: {
+          kpi: VIEW_ONLY, pipeline: EDIT_NO_APP, opportunities: NONE, quotes: NONE,
+          orders: EDIT_NO_APP, customers: VIEW_ONLY, products: VIEW_ONLY, devices: EDIT_NO_APP,
+          warehouseTransfer: ALL_TRUE, preparation: VIEW_ONLY, shipment: ALL_TRUE,
+          startup: NONE, maintenance: NONE, invoices: NONE, ledgers: VIEW_ONLY,
+          automation: NONE, audit: NONE, settings: NONE, org: NONE,
+        },
+        fieldPermissions: {
+          unitPrice: 'hidden', discount: 'hidden', costMargin: 'hidden', shippingAddress: 'edit',
+          serialNumbers: 'edit', warrantyTerms: 'hidden', invoiceApproval: 'hidden', customerFinancials: 'hidden',
+        },
+        canViewReports: true,
+        canApproveReportsAndCalendar: true,
+      };
+
+    case 'logistics_staff':
+      return {
+        modulePermissions: {
+          kpi: NONE, pipeline: EDIT_NO_APP, opportunities: NONE, quotes: NONE,
+          orders: VIEW_ONLY, customers: VIEW_ONLY, products: VIEW_ONLY, devices: VIEW_ONLY,
+          warehouseTransfer: EDIT_NO_APP, preparation: VIEW_ONLY, shipment: EDIT_NO_APP,
+          startup: NONE, maintenance: NONE, invoices: NONE, ledgers: VIEW_ONLY,
+          automation: NONE, audit: NONE, settings: NONE, org: NONE,
+        },
+        fieldPermissions: {
+          unitPrice: 'hidden', discount: 'hidden', costMargin: 'hidden', shippingAddress: 'edit',
+          serialNumbers: 'edit', warrantyTerms: 'hidden', invoiceApproval: 'hidden', customerFinancials: 'hidden',
+        },
+        canViewReports: false,
+        canApproveReportsAndCalendar: false,
+      };
+
+    case 'spare':
+      return {
+        modulePermissions: {
+          kpi: VIEW_ONLY, pipeline: EDIT_NO_APP, opportunities: NONE, quotes: NONE,
+          orders: VIEW_ONLY, customers: VIEW_ONLY, products: VIEW_ONLY, devices: EDIT_NO_APP,
+          warehouseTransfer: EDIT_NO_APP, preparation: VIEW_ONLY, shipment: EDIT_NO_APP,
+          startup: EDIT_NO_APP, maintenance: NONE, invoices: NONE, ledgers: VIEW_ONLY,
+          automation: NONE, audit: NONE, settings: NONE, org: NONE,
+        },
+        fieldPermissions: {
+          unitPrice: 'hidden', discount: 'hidden', costMargin: 'hidden', shippingAddress: 'edit',
+          serialNumbers: 'edit', warrantyTerms: 'read', invoiceApproval: 'hidden', customerFinancials: 'hidden',
+        },
+        canViewReports: false,
+        canApproveReportsAndCalendar: false,
+      };
+
+    case 'service_mgr':
+      return {
+        modulePermissions: {
+          kpi: VIEW_ONLY, pipeline: ALL_TRUE, opportunities: NONE, quotes: NONE,
+          orders: NONE, customers: VIEW_ONLY, products: VIEW_ONLY, devices: ALL_TRUE,
+          warehouseTransfer: EDIT_NO_APP, preparation: VIEW_ONLY, shipment: VIEW_ONLY,
+          startup: ALL_TRUE, maintenance: ALL_TRUE, invoices: NONE, ledgers: NONE,
+          automation: NONE, audit: NONE, settings: NONE, org: NONE,
+        },
+        fieldPermissions: {
+          unitPrice: 'read', discount: 'read', costMargin: 'read', shippingAddress: 'read',
+          serialNumbers: 'edit', warrantyTerms: 'edit', invoiceApproval: 'hidden', customerFinancials: 'hidden',
+        },
+        canViewReports: true,
+        canApproveReportsAndCalendar: true,
+      };
+
+    case 'service_staff':
+      return {
+        modulePermissions: {
+          kpi: NONE, pipeline: EDIT_NO_APP, opportunities: NONE, quotes: NONE,
+          orders: NONE, customers: VIEW_ONLY, products: VIEW_ONLY, devices: EDIT_NO_APP,
+          warehouseTransfer: VIEW_ONLY, preparation: NONE, shipment: NONE,
+          startup: EDIT_NO_APP, maintenance: EDIT_NO_APP, invoices: NONE, ledgers: NONE,
+          automation: NONE, audit: NONE, settings: NONE, org: NONE,
+        },
+        fieldPermissions: {
+          unitPrice: 'hidden', discount: 'hidden', costMargin: 'hidden', shippingAddress: 'read',
+          serialNumbers: 'edit', warrantyTerms: 'edit', invoiceApproval: 'hidden', customerFinancials: 'hidden',
+        },
+        canViewReports: false,
+        canApproveReportsAndCalendar: false,
+      };
+
+    case 'service_sales_mgr':
+      return {
+        modulePermissions: {
+          kpi: VIEW_ONLY, pipeline: ALL_TRUE, opportunities: ALL_TRUE, quotes: ALL_TRUE,
+          orders: ALL_TRUE, customers: EDIT_NO_APP, products: VIEW_ONLY, devices: ALL_TRUE,
+          warehouseTransfer: NONE, preparation: NONE, shipment: VIEW_ONLY,
+          startup: ALL_TRUE, maintenance: ALL_TRUE, invoices: NONE, ledgers: VIEW_ONLY,
+          automation: NONE, audit: NONE, settings: NONE, org: NONE,
+        },
+        fieldPermissions: {
+          unitPrice: 'edit', discount: 'edit', costMargin: 'read', shippingAddress: 'edit',
+          serialNumbers: 'edit', warrantyTerms: 'edit', invoiceApproval: 'hidden', customerFinancials: 'read',
+        },
+        canViewReports: true,
+        canApproveReportsAndCalendar: true,
+      };
+
+    case 'service_sales':
+      return {
+        modulePermissions: {
+          kpi: VIEW_ONLY, pipeline: EDIT_NO_APP, opportunities: EDIT_NO_APP, quotes: EDIT_NO_APP,
+          orders: EDIT_NO_APP, customers: EDIT_NO_APP, products: VIEW_ONLY, devices: EDIT_NO_APP,
+          warehouseTransfer: NONE, preparation: NONE, shipment: NONE,
+          startup: EDIT_NO_APP, maintenance: EDIT_NO_APP, invoices: NONE, ledgers: VIEW_ONLY,
+          automation: NONE, audit: NONE, settings: NONE, org: NONE,
+        },
+        fieldPermissions: {
+          unitPrice: 'edit', discount: 'edit', costMargin: 'hidden', shippingAddress: 'edit',
+          serialNumbers: 'edit', warrantyTerms: 'edit', invoiceApproval: 'hidden', customerFinancials: 'read',
+        },
+        canViewReports: true,
+        canApproveReportsAndCalendar: false,
+      };
+
+    case 'dealer_srv':
+      return {
+        modulePermissions: {
+          kpi: NONE, pipeline: EDIT_NO_APP, opportunities: NONE, quotes: NONE,
+          orders: NONE, customers: VIEW_ONLY, products: VIEW_ONLY, devices: VIEW_ONLY,
+          warehouseTransfer: NONE, preparation: NONE, shipment: NONE,
+          startup: EDIT_NO_APP, maintenance: NONE, invoices: NONE, ledgers: NONE,
+          automation: NONE, audit: NONE, settings: NONE, org: NONE,
+        },
+        fieldPermissions: {
+          unitPrice: 'hidden', discount: 'hidden', costMargin: 'hidden', shippingAddress: 'read',
+          serialNumbers: 'edit', warrantyTerms: 'read', invoiceApproval: 'hidden', customerFinancials: 'hidden',
+        },
+        canViewReports: false,
+        canApproveReportsAndCalendar: false,
+      };
+
+    case 'customer_care':
+      return {
+        modulePermissions: {
+          kpi: NONE, pipeline: VIEW_ONLY, opportunities: CREATE_ONLY, quotes: NONE,
+          orders: VIEW_ONLY, customers: EDIT_NO_APP, products: VIEW_ONLY, devices: VIEW_ONLY,
+          warehouseTransfer: NONE, preparation: NONE, shipment: VIEW_ONLY,
+          startup: CREATE_ONLY, maintenance: VIEW_ONLY, invoices: NONE, ledgers: NONE,
+          automation: NONE, audit: NONE, settings: NONE, org: NONE,
+        },
+        fieldPermissions: {
+          unitPrice: 'hidden', discount: 'hidden', costMargin: 'hidden', shippingAddress: 'edit',
+          serialNumbers: 'read', warrantyTerms: 'read', invoiceApproval: 'hidden', customerFinancials: 'hidden',
+        },
+        canViewReports: false,
+        canApproveReportsAndCalendar: false,
+      };
+
+    case 'hr_admin':
+      return {
+        modulePermissions: {
+          kpi: NONE, pipeline: VIEW_ONLY, opportunities: NONE, quotes: NONE,
+          orders: NONE, customers: NONE, products: NONE, devices: NONE,
+          warehouseTransfer: NONE, preparation: NONE, shipment: NONE,
+          startup: NONE, maintenance: NONE, invoices: NONE, ledgers: NONE,
+          automation: NONE, audit: NONE, settings: NONE, org: VIEW_ONLY,
+        },
+        fieldPermissions: {
+          unitPrice: 'hidden', discount: 'hidden', costMargin: 'hidden', shippingAddress: 'hidden',
+          serialNumbers: 'hidden', warrantyTerms: 'hidden', invoiceApproval: 'hidden', customerFinancials: 'hidden',
+        },
+        canViewReports: false,
+        canApproveReportsAndCalendar: false,
+      };
+
+    case 'reception':
+    default:
+      return {
+        modulePermissions: {
+          kpi: NONE, pipeline: VIEW_ONLY, opportunities: NONE, quotes: NONE,
+          orders: NONE, customers: VIEW_ONLY, products: NONE, devices: NONE,
+          warehouseTransfer: NONE, preparation: NONE, shipment: VIEW_ONLY,
+          startup: VIEW_ONLY, maintenance: NONE, invoices: NONE, ledgers: NONE,
+          automation: NONE, audit: NONE, settings: NONE, org: NONE,
+        },
+        fieldPermissions: {
+          unitPrice: 'hidden', discount: 'hidden', costMargin: 'hidden', shippingAddress: 'read',
+          serialNumbers: 'hidden', warrantyTerms: 'hidden', invoiceApproval: 'hidden', customerFinancials: 'hidden',
+        },
+        canViewReports: false,
+        canApproveReportsAndCalendar: false,
+      };
   }
-  if (preset === 'exec_sub') {
-    return {
-      modulePermissions: {
-        kpi: VIEW_ONLY, pipeline: ALL_TRUE, opportunities: ALL_TRUE, quotes: ALL_TRUE,
-        orders: ALL_TRUE, customers: EDIT_NO_APP, products: VIEW_ONLY, devices: VIEW_ONLY,
-        warehouseTransfer: VIEW_ONLY, preparation: VIEW_ONLY, shipment: VIEW_ONLY,
-        startup: VIEW_ONLY, maintenance: ALL_TRUE, invoices: VIEW_ONLY, ledgers: VIEW_ONLY,
-        automation: VIEW_ONLY, audit: VIEW_ONLY, settings: NONE, org: VIEW_ONLY,
-      },
-      fieldPermissions: {
-        unitPrice: 'edit', discount: 'edit', costMargin: 'read', shippingAddress: 'read',
-        serialNumbers: 'read', warrantyTerms: 'edit', invoiceApproval: 'read', customerFinancials: 'read',
-      },
-    };
-  }
-  if (preset === 'sales' || preset === 'export') {
-    return {
-      modulePermissions: {
-        kpi: VIEW_ONLY, pipeline: EDIT_NO_APP, opportunities: ALL_TRUE, quotes: ALL_TRUE,
-        orders: EDIT_NO_APP, customers: EDIT_NO_APP, products: VIEW_ONLY, devices: NONE,
-        warehouseTransfer: NONE,
-        preparation: preset === 'sales'
-          ? { view: false, create: true, edit: false, approve: false }
-          : NONE,
-        shipment: NONE,
-        startup: NONE, maintenance: EDIT_NO_APP, invoices: NONE, ledgers: VIEW_ONLY,
-        automation: NONE, audit: NONE, settings: NONE, org: NONE,
-      },
-      fieldPermissions: {
-        unitPrice: 'edit', discount: 'edit', costMargin: 'hidden', shippingAddress: 'edit',
-        serialNumbers: 'hidden', warrantyTerms: 'edit', invoiceApproval: 'hidden', customerFinancials: 'read',
-      },
-    };
-  }
-  if (preset === 'finance') {
-    return {
-      modulePermissions: {
-        kpi: VIEW_ONLY, pipeline: EDIT_NO_APP, opportunities: NONE, quotes: NONE,
-        orders: NONE, customers: EDIT_NO_APP, products: NONE, devices: NONE,
-        warehouseTransfer: NONE, preparation: NONE, shipment: NONE,
-        startup: NONE, maintenance: NONE, invoices: ALL_TRUE, ledgers: VIEW_ONLY,
-        automation: NONE, audit: VIEW_ONLY, settings: NONE, org: NONE,
-      },
-      fieldPermissions: {
-        unitPrice: 'read', discount: 'edit', costMargin: 'edit', shippingAddress: 'read',
-        serialNumbers: 'hidden', warrantyTerms: 'read', invoiceApproval: 'edit', customerFinancials: 'edit',
-      },
-    };
-  }
-  if (preset === 'ops') {
-    return {
-      modulePermissions: {
-        kpi: VIEW_ONLY, pipeline: EDIT_NO_APP, opportunities: NONE, quotes: NONE,
-        orders: NONE, customers: VIEW_ONLY, products: VIEW_ONLY, devices: EDIT_NO_APP,
-        warehouseTransfer: EDIT_NO_APP, preparation: ALL_TRUE, shipment: EDIT_NO_APP,
-        startup: NONE, maintenance: NONE, invoices: NONE, ledgers: VIEW_ONLY,
-        automation: NONE, audit: NONE, settings: NONE, org: NONE,
-      },
-      fieldPermissions: {
-        unitPrice: 'hidden', discount: 'hidden', costMargin: 'hidden', shippingAddress: 'read',
-        serialNumbers: 'edit', warrantyTerms: 'read', invoiceApproval: 'hidden', customerFinancials: 'hidden',
-      },
-    };
-  }
-  if (preset === 'logistics' || preset === 'spare') {
-    return {
-      modulePermissions: {
-        kpi: VIEW_ONLY, pipeline: EDIT_NO_APP, opportunities: NONE, quotes: NONE,
-        orders: EDIT_NO_APP, customers: VIEW_ONLY, products: VIEW_ONLY, devices: EDIT_NO_APP,
-        warehouseTransfer: ALL_TRUE, preparation: NONE, shipment: ALL_TRUE,
-        startup: preset === 'spare' ? EDIT_NO_APP : NONE, maintenance: NONE, invoices: NONE, ledgers: VIEW_ONLY,
-        automation: NONE, audit: NONE, settings: NONE, org: NONE,
-      },
-      fieldPermissions: {
-        unitPrice: 'hidden', discount: 'hidden', costMargin: 'hidden', shippingAddress: 'edit',
-        serialNumbers: 'edit', warrantyTerms: 'read', invoiceApproval: 'hidden', customerFinancials: 'hidden',
-      },
-    };
-  }
-  if (preset === 'service_sales') {
-    return {
-      modulePermissions: {
-        kpi: VIEW_ONLY, pipeline: EDIT_NO_APP, opportunities: EDIT_NO_APP, quotes: EDIT_NO_APP,
-        orders: EDIT_NO_APP, customers: EDIT_NO_APP, products: VIEW_ONLY, devices: ALL_TRUE,
-        warehouseTransfer: NONE, preparation: NONE, shipment: NONE,
-        startup: ALL_TRUE, maintenance: ALL_TRUE, invoices: NONE, ledgers: VIEW_ONLY,
-        automation: NONE, audit: NONE, settings: NONE, org: NONE,
-      },
-      fieldPermissions: {
-        unitPrice: 'edit', discount: 'edit', costMargin: 'hidden', shippingAddress: 'edit',
-        serialNumbers: 'edit', warrantyTerms: 'edit', invoiceApproval: 'hidden', customerFinancials: 'read',
-      },
-    };
-  }
-  if (preset === 'service' || preset === 'dealer_srv') {
-    return {
-      modulePermissions: {
-        kpi: preset === 'service' ? VIEW_ONLY : NONE,
-        pipeline: EDIT_NO_APP, opportunities: NONE, quotes: NONE,
-        orders: NONE, customers: VIEW_ONLY, products: VIEW_ONLY, devices: EDIT_NO_APP,
-        warehouseTransfer: preset === 'service' ? EDIT_NO_APP : NONE,
-        preparation: NONE, shipment: NONE,
-        startup: ALL_TRUE, maintenance: EDIT_NO_APP, invoices: NONE, ledgers: NONE,
-        automation: NONE, audit: NONE, settings: NONE, org: NONE,
-      },
-      fieldPermissions: {
-        unitPrice: 'hidden', discount: 'hidden', costMargin: 'hidden', shippingAddress: 'read',
-        serialNumbers: 'edit', warrantyTerms: 'edit', invoiceApproval: 'hidden', customerFinancials: 'hidden',
-      },
-    };
-  }
-  return {
-    modulePermissions: {
-      kpi: NONE, pipeline: VIEW_ONLY, opportunities: VIEW_ONLY, quotes: VIEW_ONLY,
-      orders: VIEW_ONLY, customers: VIEW_ONLY, products: VIEW_ONLY, devices: VIEW_ONLY,
-      warehouseTransfer: NONE, preparation: VIEW_ONLY, shipment: VIEW_ONLY,
-      startup: VIEW_ONLY, maintenance: VIEW_ONLY, invoices: NONE, ledgers: NONE,
-      automation: NONE, audit: NONE, settings: NONE, org: NONE,
-    },
-    fieldPermissions: {
-      unitPrice: 'hidden', discount: 'hidden', costMargin: 'hidden', shippingAddress: 'read',
-      serialNumbers: 'read', warrantyTerms: 'read', invoiceApproval: 'hidden', customerFinancials: 'hidden',
-    },
-  };
 }
 
 const RAW_ROLES: { id: string; name: string; departmentId: string; description: string; preset: PresetKey }[] = [
@@ -183,290 +400,294 @@ const RAW_ROLES: { id: string; name: string; departmentId: string; description: 
     "id": "pk-role-3036",
     "name": "Bölge Sorumlusu",
     "departmentId": "dept-sales",
-    "description": "Bölge Sorumlusu — fırsat, teklif, sipariş ve cari müşteri yönetimi",
-    "preset": "sales"
+    "description": "Bölge Sorumlusu — bölgesel satış onay, teklif, sipariş ve cari yönetimi",
+    "preset": "sales_mgr"
   },
   {
     "id": "pk-role-3037",
     "name": "Danışma",
     "departmentId": "dept-ops",
-    "description": "Danışma — kurumsal destek ve kayıt görüntüleme",
-    "preset": "support"
+    "description": "Danışma — ziyaretçi/kargo takibi, takvim ve temel cari iletişim görüntüleme",
+    "preset": "reception"
   },
   {
     "id": "pk-role-3038",
     "name": "Depo",
     "departmentId": "dept-logistics",
-    "description": "Depo — depo çıkışı, irsaliye, sevkiyat ve depolar arası sevk",
-    "preset": "logistics"
+    "description": "Depo Uzmanı — depo çıkışı, irsaliye, sevkiyat ve depolar arası sevk",
+    "preset": "logistics_staff"
   },
   {
     "id": "pk-role-3139",
     "name": "Depo Müdür",
     "departmentId": "dept-logistics",
-    "description": "Depo Müdür — depo çıkışı, irsaliye, sevkiyat ve depolar arası sevk",
-    "preset": "logistics"
+    "description": "Depo Müdürü — depo operasyon onayı, sevkiyat ve stok kontrolü",
+    "preset": "logistics_mgr"
   },
   {
     "id": "pk-role-3039",
     "name": "Finans",
     "departmentId": "dept-finance",
-    "description": "Finans — fatura, tahsilat, cari risk ve iskonto kontrolü",
-    "preset": "finance"
+    "description": "Finans — fatura onayı, tahsilat, cari kredi risk ve ticari limit onayı",
+    "preset": "finance_mgr"
   },
   {
     "id": "pk-role-3040",
     "name": "İdari İşler",
     "departmentId": "dept-ops",
-    "description": "İdari İşler — kurumsal destek ve kayıt görüntüleme",
-    "preset": "support"
+    "description": "İdari İşler — organizasyon şeması ve kurumsal takvim görüntüleme",
+    "preset": "hr_admin"
   },
   {
     "id": "pk-role-3041",
     "name": "İhracat",
     "departmentId": "dept-export",
-    "description": "İhracat — yurtdışı satış, dövizli teklif ve proforma yönetimi",
-    "preset": "export"
+    "description": "İhracat Uzmanı — yurtdışı satış, dövizli teklif ve proforma yönetimi",
+    "preset": "export_rep"
   },
   {
     "id": "pk-role-3982",
     "name": "İhracat + Raporlar",
     "departmentId": "dept-export",
-    "description": "İhracat + Raporlar — yurtdışı satış, dövizli teklif ve proforma yönetimi",
-    "preset": "export"
+    "description": "İhracat Kıdemli Uzman — yurtdışı satış, proforma ve ihracat raporları",
+    "preset": "export_reports"
   },
   {
     "id": "pk-role-3327",
     "name": "İnsan Kaynakları",
     "departmentId": "dept-ops",
-    "description": "İnsan Kaynakları — kurumsal destek ve kayıt görüntüleme",
-    "preset": "support"
+    "description": "İnsan Kaynakları — organizasyon yapısı, personel ve takvim görüntüleme",
+    "preset": "hr_admin"
   },
   {
     "id": "pk-role-3042",
     "name": "Mali İşler",
     "departmentId": "dept-finance",
-    "description": "Mali İşler — fatura, tahsilat, cari risk ve iskonto kontrolü",
-    "preset": "finance"
+    "description": "Mali İşler — finansal denetim, e-Fatura onayı, cari risk ve limit onayı",
+    "preset": "finance_mgr"
   },
   {
     "id": "pk-role-3043",
     "name": "Muhasebe",
     "departmentId": "dept-finance",
-    "description": "Muhasebe — fatura, tahsilat, cari risk ve iskonto kontrolü",
-    "preset": "finance"
+    "description": "Muhasebe Uzmanı — e-Fatura kayıt, tahsilat işleme ve cari/stok föyleri",
+    "preset": "accounting"
   },
   {
     "id": "pk-role-3902",
     "name": "Müşteri Hizmetleri",
-    "departmentId": "dept-ops",
-    "description": "Müşteri Hizmetleri — kurumsal destek ve kayıt görüntüleme",
-    "preset": "support"
+    "departmentId": "dept-service",
+    "description": "Müşteri Hizmetleri — çağrı merkezi, servis kaydı açma ve teslimat bilgilendirme",
+    "preset": "customer_care"
   },
   {
     "id": "pk-role-3044",
     "name": "Operasyon",
     "departmentId": "dept-ops",
-    "description": "Operasyon — ürün hazırlık, QC kalite kontrol ve operasyon takibi",
-    "preset": "ops"
+    "description": "Operasyon & Ürün Hazırlık Sorumlusu — ekip atama, QC onay ve hazırlık yönetimi",
+    "preset": "ops_mgr"
   },
   {
     "id": "pk-role-3045",
     "name": "Satış",
     "departmentId": "dept-sales",
-    "description": "Satış — fırsat, teklif, sipariş ve cari müşteri yönetimi",
-    "preset": "sales"
+    "description": "Kurumsal Satış Temsilcisi — fırsat, teklif, sipariş ve cari müşteri yönetimi",
+    "preset": "sales_rep"
   },
   {
     "id": "pk-role-3978",
     "name": "Satış (TeknikServis+Satınalma)",
     "departmentId": "dept-sales",
-    "description": "Satış (TeknikServis+Satınalma) — fırsat, teklif, sipariş ve cari müşteri yönetimi",
-    "preset": "sales"
+    "description": "Satış & Servis Çözümleri Temsilcisi — teklif, sipariş ve bakım satışı",
+    "preset": "service_sales"
   },
   {
     "id": "pk-role-3938",
     "name": "Satış Direktörü",
     "departmentId": "dept-sales",
-    "description": "Satış Direktörü — fırsat, teklif, sipariş ve cari müşteri yönetimi",
-    "preset": "sales"
+    "description": "Satış Direktörü — tüm satış ekibi, iskonto/limit onayları ve KPI yönetimi",
+    "preset": "sales_mgr"
   },
   {
     "id": "pk-role-3138",
     "name": "Satış Müdür",
     "departmentId": "dept-sales",
-    "description": "Satış Müdür — fırsat, teklif, sipariş ve cari müşteri yönetimi",
-    "preset": "sales"
+    "description": "Satış Müdürü — iskonto/limit onayları, teklif, sipariş ve ekip performansı",
+    "preset": "sales_mgr"
   },
   {
     "id": "pk-role-3911",
     "name": "Satış Müdür (Teknikservis)",
     "departmentId": "dept-sales",
-    "description": "Satış Müdür (Teknikservis) — fırsat, teklif, sipariş ve cari müşteri yönetimi",
-    "preset": "sales"
+    "description": "Satış & Servis Müdürü — ticari ve servis teklif/sipariş onay yönetimi",
+    "preset": "service_sales_mgr"
   },
   {
     "id": "pk-role-3455",
     "name": "Satış Müdür(ik)",
     "departmentId": "dept-sales",
-    "description": "Satış Müdür(ik) — fırsat, teklif, sipariş ve cari müşteri yönetimi",
-    "preset": "sales"
+    "description": "Satış Müdürü — ticari onay ve satış ekibi koordinasyonu",
+    "preset": "sales_mgr"
   },
   {
     "id": "pk-role-3047",
     "name": "Satış(BURSA)",
     "departmentId": "dept-sales",
-    "description": "Satış(BURSA) — fırsat, teklif, sipariş ve cari müşteri yönetimi",
-    "preset": "sales"
+    "description": "Bursa Bölge Satış Temsilcisi — fırsat, teklif, sipariş ve cari yönetimi",
+    "preset": "sales_rep"
   },
   {
     "id": "pk-role-3046",
     "name": "Satış(İZMİR)",
     "departmentId": "dept-sales",
-    "description": "Satış(İZMİR) — fırsat, teklif, sipariş ve cari müşteri yönetimi",
-    "preset": "sales"
+    "description": "İzmir Bölge Satış Temsilcisi — fırsat, teklif, sipariş ve cari yönetimi",
+    "preset": "sales_rep"
   },
   {
     "id": "pk-role-3910",
     "name": "Satış(Teknikservis)",
     "departmentId": "dept-sales",
-    "description": "Satış(Teknikservis) — fırsat, teklif, sipariş ve cari müşteri yönetimi",
-    "preset": "sales"
+    "description": "Servis Satış Temsilcisi — bakım sözleşmeleri, teklif ve sipariş yönetimi",
+    "preset": "service_sales"
   },
   {
     "id": "pk-role-3048",
     "name": "Teknik Servis",
     "departmentId": "dept-service",
-    "description": "Teknik Servis — devreye alma (startup), arıza, bakım ve cihaz sicili",
-    "preset": "service"
+    "description": "Saha Teknik Servis Mühendisi — devreye alma (startup), arıza, ölçüm ve cihaz sicili",
+    "preset": "service_staff"
   },
   {
     "id": "pk-role-3798",
     "name": "Teknik Servis - Bayi grubu",
     "departmentId": "dept-dealer-srv",
-    "description": "Yetkili servis bayileri — saha iş emri, ölçüm ve hakediş girişi",
+    "description": "Yetkili Servis Bayisi — atanan saha iş emirleri ve teknik ölçüm girişi",
     "preset": "dealer_srv"
   },
   {
     "id": "pk-role-3054",
     "name": "Teknik Servis Müdür",
     "departmentId": "dept-service",
-    "description": "Teknik Servis Müdür — devreye alma (startup), arıza, bakım ve cihaz sicili",
-    "preset": "service"
+    "description": "Teknik Servis Müdürü — iş emri planlama, hakediş onayı ve garanti yönetimi",
+    "preset": "service_mgr"
   },
   {
     "id": "pk-role-3498",
     "name": "Teknik Servis Sorumlusu",
     "departmentId": "dept-service",
-    "description": "Teknik Servis Sorumlusu — devreye alma (startup), arıza, bakım ve cihaz sicili",
-    "preset": "service"
+    "description": "Teknik Servis Sorumlusu — ekip yönlendirme, startup ve bakım onayları",
+    "preset": "service_mgr"
   },
   {
     "id": "pk-role-3050",
     "name": "Teknik Servis ve Depo",
     "departmentId": "dept-spare",
-    "description": "Teknik servis & yedek parça deposu stok ve iş emri yönetimi",
+    "description": "Yedek Parça & Servis Depo Uzmanı — parça çıkışı, depo transferi ve iş emri desteği",
     "preset": "spare"
   },
   {
     "id": "pk-role-3051",
     "name": "Teknik Servis ve Satış",
     "departmentId": "dept-service",
-    "description": "Teknik Servis ve Satış — teknik servis iş emirleri, teklif ve bakım satışı",
+    "description": "Teknik Servis ve Satış Uzmanı — iş emirleri, yedek parça teklifi ve bakım satışı",
     "preset": "service_sales"
   },
   {
     "id": "pk-role-3842",
     "name": "TEKNİK SERVİS VE SATIŞ YÖNETİCİSİ. (İZMİR)",
     "departmentId": "dept-service",
-    "description": "TEKNİK SERVİS VE SATIŞ YÖNETİCİSİ. (İZMİR) — teknik servis iş emirleri, teklif ve bakım satışı",
-    "preset": "service_sales"
+    "description": "İzmir Teknik Servis & Satış Yöneticisi — bölgesel servis ve teklif onay yönetimi",
+    "preset": "service_sales_mgr"
   },
   {
     "id": "pk-role-3052",
     "name": "Teknik Servis ve Satış(ADANA)",
     "departmentId": "dept-service",
-    "description": "Teknik Servis ve Satış(ADANA) — teknik servis iş emirleri, teklif ve bakım satışı",
+    "description": "Adana Teknik Servis ve Satış Uzmanı — saha iş emirleri ve bakım teklifleri",
     "preset": "service_sales"
   },
   {
     "id": "pk-role-3053",
     "name": "Teknik Servis ve Satış(İZMİR)",
     "departmentId": "dept-service",
-    "description": "Teknik Servis ve Satış(İZMİR) — teknik servis iş emirleri, teklif ve bakım satışı",
+    "description": "İzmir Teknik Servis ve Satış Uzmanı — saha iş emirleri ve bakım teklifleri",
     "preset": "service_sales"
   },
   {
     "id": "pk-role-3049",
     "name": "Teknik Servis(İZMİR)",
     "departmentId": "dept-service",
-    "description": "Teknik Servis(İZMİR) — devreye alma (startup), arıza, bakım ve cihaz sicili",
-    "preset": "service"
+    "description": "İzmir Saha Teknik Servis Mühendisi — devreye alma, arıza ve bakım",
+    "preset": "service_staff"
   },
   {
     "id": "pk-role-3055",
     "name": "Ürün Hazırlığı",
     "departmentId": "dept-ops",
-    "description": "Ürün Hazırlığı — ürün hazırlık, QC kalite kontrol ve operasyon takibi",
-    "preset": "ops"
+    "description": "Ürün Hazırlık & QC Uzmanı — cihaz hazırlık, akü testi ve seri no girişi",
+    "preset": "prep_staff"
   },
   {
     "id": "pk-role-3567",
     "name": "Ürün Yönetimi",
     "departmentId": "dept-ops",
-    "description": "Ürün Yönetimi — ürün hazırlık, QC kalite kontrol ve operasyon takibi",
-    "preset": "ops"
+    "description": "Ürün Yönetimi Sorumlusu — ürün hazırlık koordinasyonu, stok ve QC onayı",
+    "preset": "ops_mgr"
   },
   {
     "id": "pk-role-3057",
     "name": "Yönetim",
     "departmentId": "dept-exec",
-    "description": "Tunçmatik Yönetim — tam sistem ve denetim yetkisi",
+    "description": "Tunçmatik Üst Yönetim — tam sistem, finans, otomasyon ve denetim yetkisi",
     "preset": "admin"
   }
 ];
 
-export const REAL_TUNCMATIK_ROLES: Role[] = RAW_ROLES.map((r) => ({
-  id: r.id,
-  name: r.name,
-  departmentId: r.departmentId,
-  description: r.description,
-  ...(() => {
-    const preset = buildPreset(r.preset);
-    const permissions = preset.modulePermissions;
-    return {
-      ...preset,
-      modulePermissions: {
-        ...permissions,
-        approvals: permissions.quotes.approve || permissions.orders.approve || r.preset === 'finance'
-          ? { view: true, create: false, edit: false, approve: true }
-          : NONE,
-        calendar: {
-          view:
-            permissions.pipeline.view ||
-            permissions.startup.view ||
-            permissions.maintenance.view ||
-            permissions.invoices.view,
-          create: false,
-          edit: false,
-          approve: /yönetim|müdür|direktör|finans|admin/i.test(r.name),
-        },
-        reports: {
-          view:
-            permissions.kpi.view ||
-            permissions.quotes.view ||
-            permissions.startup.view ||
-            permissions.invoices.view,
-          create: false,
-          edit: false,
-          approve: /yönetim|müdür|direktör|finans|admin/i.test(r.name),
-        },
+export const REAL_TUNCMATIK_ROLES: Role[] = RAW_ROLES.map((r) => {
+  const preset = buildPreset(r.preset);
+  const permissions = preset.modulePermissions;
+  const hasCommercialApproval =
+    permissions.quotes?.approve || permissions.orders?.approve || r.preset === 'finance_mgr';
+  return {
+    id: r.id,
+    name: r.name,
+    departmentId: r.departmentId,
+    description: r.description,
+    fieldPermissions: preset.fieldPermissions,
+    modulePermissions: {
+      ...permissions,
+      approvals: hasCommercialApproval
+        ? { view: true, create: false, edit: false, approve: true }
+        : NONE,
+      calendar: {
+        view:
+          permissions.pipeline?.view ||
+          permissions.startup?.view ||
+          permissions.maintenance?.view ||
+          permissions.invoices?.view ||
+          r.preset === 'hr_admin' ||
+          r.preset === 'reception',
+        create: !!(
+          permissions.pipeline?.create || permissions.startup?.create
+        ),
+        edit: !!(
+          permissions.pipeline?.edit || permissions.startup?.edit
+        ),
+        approve: preset.canApproveReportsAndCalendar,
       },
-    };
-  })(),
-}));
+      reports: preset.canViewReports
+        ? {
+            view: true,
+            create: false,
+            edit: false,
+            approve: preset.canApproveReportsAndCalendar,
+          }
+        : NONE,
+    },
+  };
+});
 
-export const REAL_TUNCMATIK_USERS: User[] = [
+const RAW_TUNCMATIK_USERS: User[] = [
   {
     "id": "pk-usr-5425",
     "name": "Admin (Sistem Yöneticisi)",
@@ -1684,5 +1905,126 @@ export const REAL_TUNCMATIK_USERS: User[] = [
     "roleId": "pk-role-3045",
     "gradeLevel": "L3",
     "avatarInitials": "YA"
+  },
+  {
+    "id": "corp-usr-ops-lead",
+    "name": "Hakan Demir",
+    "title": "Üretim & Ürün Hazırlık Sorumlusu",
+    "email": "h.demir@tuncmatik.com",
+    "departmentId": "dept-ops",
+    "roleId": "pk-role-3044",
+    "gradeLevel": "L2",
+    "isSupervisor": true,
+    "avatarInitials": "HD"
+  },
+  {
+    "id": "corp-usr-ops-1",
+    "name": "Emre Kılıç",
+    "title": "Ürün Hazırlık & Akü Test Uzmanı",
+    "email": "e.kilic@tuncmatik.com",
+    "departmentId": "dept-ops",
+    "roleId": "pk-role-3055",
+    "gradeLevel": "L3",
+    "avatarInitials": "EK"
+  },
+  {
+    "id": "corp-usr-ops-2",
+    "name": "Selin Arslan",
+    "title": "Kalite Kontrol (QC) & Donanım Uzmanı",
+    "email": "s.arslan@tuncmatik.com",
+    "departmentId": "dept-ops",
+    "roleId": "pk-role-3055",
+    "gradeLevel": "L3",
+    "avatarInitials": "SA"
+  },
+  {
+    "id": "corp-usr-spare-lead",
+    "name": "Murat Özkan",
+    "title": "Yedek Parça Depo Sorumlusu",
+    "email": "m.ozkan@tuncmatik.com",
+    "departmentId": "dept-spare",
+    "roleId": "pk-role-3050",
+    "gradeLevel": "L2",
+    "isSupervisor": true,
+    "avatarInitials": "MÖ"
+  },
+  {
+    "id": "corp-usr-exp-lead",
+    "name": "Turgay Yağdoğan",
+    "title": "İhracat & Proje Satış Sorumlusu",
+    "email": "t.yagdogan@tuncmatik.com",
+    "salesRepCode": "CP.0166",
+    "departmentId": "dept-export",
+    "roleId": "pk-role-3982",
+    "gradeLevel": "L2",
+    "isSupervisor": true,
+    "avatarInitials": "TY"
+  },
+  {
+    "id": "corp-usr-exp-1",
+    "name": "Zeynep Karaca",
+    "title": "İhracat Operasyon & Proforma Uzmanı",
+    "email": "z.karaca@tuncmatik.com",
+    "salesRepCode": "CP.0167",
+    "departmentId": "dept-export",
+    "roleId": "pk-role-3041",
+    "gradeLevel": "L3",
+    "avatarInitials": "ZK"
+  },
+  {
+    "id": "corp-usr-dealer-1",
+    "name": "Mert Kaya",
+    "title": "Yetkili Bayi Teknik Servis Sorumlusu",
+    "email": "servis@yetkilibayi.com.tr",
+    "departmentId": "dept-dealer-srv",
+    "roleId": "pk-role-3798",
+    "gradeLevel": "L2",
+    "isSupervisor": true,
+    "avatarInitials": "MK"
   }
 ];
+
+const USER_TIER_OVERRIDES: Record<string, Partial<User>> = {
+  'pk-usr-5425': { isSupervisor: true, gradeLevel: 'L1' },
+  'pk-usr-9603': { isSupervisor: true, gradeLevel: 'L1' },
+  'pk-usr-6747': { isSupervisor: true, gradeLevel: 'L1' },
+  'pk-usr-7709': {
+    roleId: 'pk-role-3138',
+    title: 'Kurumsal Satış Müdürü',
+    gradeLevel: 'L2',
+    isSupervisor: true,
+  },
+  'pk-usr-9500': {
+    roleId: 'pk-role-3139',
+    title: 'Depo & Lojistik Müdürü',
+    gradeLevel: 'L2',
+    isSupervisor: true,
+  },
+  'pk-usr-6883': {
+    roleId: 'pk-role-3054',
+    title: 'Teknik Servis Müdürü',
+    gradeLevel: 'L2',
+    isSupervisor: true,
+  },
+  'pk-usr-9456': {
+    roleId: 'pk-role-3039',
+    title: 'Finans & Risk Müdürü',
+    gradeLevel: 'L2',
+    isSupervisor: true,
+  },
+  'pk-usr-9448': {
+    roleId: 'pk-role-3043',
+    title: 'Muhasebe Uzmanı',
+    gradeLevel: 'L3',
+  },
+  'pk-usr-7208': {
+    departmentId: 'dept-service',
+    roleId: 'pk-role-3902',
+    title: 'Müşteri Hizmetleri Uzmanı',
+  },
+};
+
+export const REAL_TUNCMATIK_USERS: User[] = RAW_TUNCMATIK_USERS.map((user) =>
+  USER_TIER_OVERRIDES[user.id] ? { ...user, ...USER_TIER_OVERRIDES[user.id] } : user
+);
+

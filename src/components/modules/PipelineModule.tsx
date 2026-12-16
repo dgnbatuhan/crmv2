@@ -77,6 +77,7 @@ export const PipelineModule: React.FC<{
   const {
     state,
     activeUser,
+    systemSettings,
     hasModulePerm,
     fieldAccess,
     formatAmount,
@@ -172,7 +173,7 @@ export const PipelineModule: React.FC<{
         customerCode: c?.code ?? '',
         subtitle: `${q.items.length} Kalem • ${q.projectCode}`,
         status: q.status,
-        amountTRY: calcLineTotals(q.items).grandTotal,
+        amountTRY: calcLineTotals(q.items, systemSettings.exchangeRates).grandTotal,
         date: q.issueDate,
         ownerName: resolvedOwner,
         ownerCode: q.salesRepCode,
@@ -199,7 +200,7 @@ export const PipelineModule: React.FC<{
         customerCode: c?.code ?? '',
         subtitle: `${o.warehouse} • Sevk: ${delivQty}/${totalQty}`,
         status: o.status,
-        amountTRY: calcLineTotals(o.items).grandTotal,
+        amountTRY: calcLineTotals(o.items, systemSettings.exchangeRates).grandTotal,
         date: o.orderDate,
         ownerName: resolvedOwner,
         ownerCode: o.salesRepCode,
@@ -224,7 +225,7 @@ export const PipelineModule: React.FC<{
         customerCode: c?.code ?? '',
         subtitle: `Kalite Kontrol: ${qcDone}/5 • ${p.targetWarehouse}`,
         status: p.status,
-        amountTRY: calcLineTotals(p.items).grandTotal,
+        amountTRY: calcLineTotals(p.items, systemSettings.exchangeRates).grandTotal,
         date: p.targetDate,
         ownerName: p.assignedTo
           ? p.assignedTo
@@ -259,7 +260,7 @@ export const PipelineModule: React.FC<{
         customerCode: c?.code ?? '',
         subtitle: `${s.waybillNo} • ${s.vehiclePlate}`,
         status: s.status,
-        amountTRY: calcLineTotals(s.items).grandTotal,
+        amountTRY: calcLineTotals(s.items, systemSettings.exchangeRates).grandTotal,
         date: s.dispatchDate,
         ownerName: logUser?.name ?? 'Depo & Lojistik',
         ownerDepartmentId: s.ownerDepartmentId,
@@ -307,7 +308,7 @@ export const PipelineModule: React.FC<{
         customerCode: c?.code ?? '',
         subtitle: `${mq.slaTier} SLA • +${mq.extensionYears} Yıl`,
         status: mq.status,
-        amountTRY: calcLineTotals(mq.items).grandTotal,
+        amountTRY: calcLineTotals(mq.items, systemSettings.exchangeRates).grandTotal,
         date: mq.nextMaintenanceDate,
         ownerName: resolvedOwner,
         ownerCode: c?.salesRepCode,
@@ -385,7 +386,12 @@ export const PipelineModule: React.FC<{
         const quote = state.quotes.find((entry) => entry.id === item.id);
         return Boolean(
           quote &&
-            state.orders.some((order) => order.quoteRef === quote.quoteNo)
+            state.orders.some(
+              (order) =>
+                (order.quoteRef === quote.quoteNo ||
+                  order.quoteRef?.startsWith(`${quote.quoteNo} (`)) &&
+                order.status !== 'İptal Edildi'
+            )
         );
       }
       if (item.stage === 'order') {
@@ -547,7 +553,7 @@ export const PipelineModule: React.FC<{
 
   const handleAddTimeline = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedCard || !composerText.trim()) return;
+    if (!perm.edit || !selectedCard || !composerText.trim()) return;
     addTimelineEntry({
       entityId: selectedCard.id,
       type: composerTab,
@@ -1018,6 +1024,7 @@ export const PipelineModule: React.FC<{
               {/* RIGHT 58% (7 cols): Activity Composer + Timeline */}
               <div className="lg:col-span-7 space-y-4 text-xs">
                 {/* Composer */}
+                {perm.edit && (
                 <div className="bg-white border border-slate-200 rounded-lg shadow-2xs overflow-hidden">
                   <div className="flex border-b border-slate-200 bg-slate-50 px-3 pt-2 gap-1">
                     <button
@@ -1081,6 +1088,7 @@ export const PipelineModule: React.FC<{
                     </div>
                   </form>
                 </div>
+                )}
 
                 {/* Pinned Yapılacaklar */}
                 {plannedTasks.length > 0 && (
@@ -1091,8 +1099,9 @@ export const PipelineModule: React.FC<{
                     {plannedTasks.map((t) => (
                       <button
                         key={t.id}
-                        onClick={() => toggleTimelineTask(t.id)}
-                        className="w-full flex items-start gap-2.5 text-left bg-white border border-amber-200/80 rounded p-2.5 hover:bg-amber-50/40"
+                        disabled={!perm.edit}
+                        onClick={() => perm.edit && toggleTimelineTask(t.id)}
+                        className="w-full flex items-start gap-2.5 text-left bg-white border border-amber-200/80 rounded p-2.5 hover:bg-amber-50/40 disabled:opacity-60"
                       >
                         <Square className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                         <div className="flex-1">
@@ -1149,7 +1158,7 @@ export const PipelineModule: React.FC<{
                           >
                             {entry.content}
                           </p>
-                          {entry.type === 'task' && (
+                          {entry.type === 'task' && perm.edit && (
                             <button
                               onClick={() => toggleTimelineTask(entry.id)}
                               className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 hover:underline"

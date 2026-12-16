@@ -8,6 +8,8 @@ import {
   Zap,
 } from 'lucide-react';
 import { useCRM } from '../../context/CRMContext';
+import { addLocalYearsISO, getLocalTodayISO } from '../../utils/dateRange';
+import { generateDocumentNo } from '../../utils/documentNumbers';
 
 /**
  * External / Public Commissioning (Devreye Alma / Startup) Request Portal
@@ -17,7 +19,7 @@ import { useCRM } from '../../context/CRMContext';
 export const ExternalStartupPortal: React.FC<{ onBackToCRM: () => void }> = ({
   onBackToCRM,
 }) => {
-  const { state, addStartup, addTimelineEntry } = useCRM();
+  const { state, systemSettings, addStartup, addTimelineEntry } = useCRM();
 
   const [companyName, setCompanyName] = useState('');
   const [contactName, setContactName] = useState('');
@@ -27,7 +29,7 @@ export const ExternalStartupPortal: React.FC<{ onBackToCRM: () => void }> = ({
   const [address, setAddress] = useState('');
   const [deviceModel, setDeviceModel] = useState(state.products[0]?.name ?? '');
   const [serialNo, setSerialNo] = useState('');
-  const [preferredDate, setPreferredDate] = useState('2026-12-10');
+  const [preferredDate, setPreferredDate] = useState(() => getLocalTodayISO());
   const [powerPanelReady, setPowerPanelReady] = useState(true);
   const [groundingReady, setGroundingReady] = useState(true);
   const [cablingCompleted, setCablingCompleted] = useState(true);
@@ -39,67 +41,81 @@ export const ExternalStartupPortal: React.FC<{ onBackToCRM: () => void }> = ({
     e.preventDefault();
     if (!companyName.trim() || !contactName.trim() || !serialNo.trim()) return;
 
-    const nextNum = 21 + state.startups.length;
-    const startupNo = `STP-2026-0${nextNum}`;
+    const startupNo = generateDocumentNo(
+      systemSettings.seriesPrefixes.startup,
+      'TS',
+      state.startups.map((s) => s.startupNo),
+      { pad: 3 }
+    );
     const newId = `stp-ext-${Date.now()}`;
 
-    // Try matching an existing customer by name if any
-    const matchedCust = state.customers.find((c) =>
-      c.name.toLowerCase().includes(companyName.trim().toLowerCase())
+    // Match customer only on exact normalized company name (>= 6 chars) to prevent false substring linking
+    const normalizedInput = companyName.trim().toLocaleLowerCase('tr-TR');
+    const matchedCust =
+      normalizedInput.length >= 6
+        ? state.customers.find(
+            (c) => c.name.trim().toLocaleLowerCase('tr-TR') === normalizedInput
+          )
+        : undefined;
+
+    const baseDate = preferredDate || getLocalTodayISO();
+    const warrantyEndISO = addLocalYearsISO(2, baseDate);
+    const externalActor = {
+      id: 'ext-portal',
+      name: `Dış Portal (${contactName.trim()})`,
+      departmentCode: 'EXT',
+      initials: 'DP',
+    };
+
+    addStartup(
+      {
+        id: newId,
+        startupNo,
+        serviceType: 'DEVREYE ALMA',
+        requestSource: 'Dış Portal (Müşteri/Bayi)',
+        externalCustomerName: companyName.trim(),
+        externalAddressText: `${address.trim()} / ${city}`,
+        externalContactPhone: contactPhone.trim(),
+        externalContactEmail: contactEmail.trim(),
+        deviceModel,
+        siteReadyChecklist: {
+          powerPanelReady,
+          groundingReady,
+          cablingCompleted,
+        },
+        serviceMovement: 'Yerinde Teknik Servis',
+        customerId: matchedCust?.id,
+        shippingAddressId: matchedCust?.addresses[0]?.id,
+        ownerDepartmentId: 'dept-service',
+        engineerName: 'Atama Bekliyor (Teknik Servis)',
+        commissionDate: baseDate,
+        warrantyEndDate: warrantyEndISO,
+        status: 'İlk Kayıt',
+        serialNumbers: [serialNo.trim().toUpperCase()],
+        measurementsAvailable: false,
+        measurements: {
+          inputVoltageV: 0,
+          outputVoltageV: 0,
+          frequencyHz: 0,
+          loadPercent: 0,
+          batteryVoltageV: 0,
+          ambientTempC: 0,
+          groundingOk: groundingReady,
+        },
+        customerSignatory: contactName.trim(),
+        notes: notes.trim() || 'Dış Müşteri / Bayi Portalı üzerinden oluşturulan devreye alma talebi.',
+      },
+      externalActor
     );
 
-    const commission = new Date(preferredDate);
-    const warrantyEnd = new Date(commission);
-    warrantyEnd.setFullYear(warrantyEnd.getFullYear() + 2);
-
-    addStartup({
-      id: newId,
-      startupNo,
-      requestSource: 'Dış Portal (Müşteri/Bayi)',
-      externalCustomerName: companyName.trim(),
-      externalAddressText: `${address.trim()} / ${city}`,
-      externalContactPhone: contactPhone.trim(),
-      externalContactEmail: contactEmail.trim(),
-      deviceModel,
-      siteReadyChecklist: {
-        powerPanelReady,
-        groundingReady,
-        cablingCompleted,
+    addTimelineEntry(
+      {
+        entityId: newId,
+        type: 'system',
+        content: `Dış Portal üzerinden ${companyName.trim()} (${contactName.trim()}) tarafından devreye alma talebi oluşturuldu. Seri No: ${serialNo.trim().toUpperCase()}`,
       },
-      serviceMovement: 'Yerinde Teknik Servis',
-      customerId: matchedCust?.id,
-      shippingAddressId: matchedCust?.addresses[0]?.id,
-      ownerDepartmentId: 'dept-service',
-      engineerName: 'Atama Bekliyor (Teknik Servis)',
-      commissionDate: preferredDate,
-      warrantyEndDate: warrantyEnd.toISOString().slice(0, 10),
-      status: 'Planlandı',
-      serialNumbers: [serialNo.trim().toUpperCase()],
-      measurements: {
-        inputVoltageV: 400,
-        outputVoltageV: 230,
-        inputR: 230,
-        inputS: 230,
-        inputT: 230,
-        outputR: 230,
-        outputS: 230,
-        outputT: 230,
-        inputNeutralGroundV: 0.8,
-        frequencyHz: 50.0,
-        loadPercent: 0,
-        batteryVoltageV: 216,
-        ambientTempC: 21,
-        groundingOk: groundingReady,
-      },
-      customerSignatory: contactName.trim(),
-      notes: notes.trim() || 'Dış Müşteri / Bayi Portalı üzerinden oluşturulan devreye alma talebi.',
-    });
-
-    addTimelineEntry({
-      entityId: newId,
-      type: 'system',
-      content: `Dış Portal üzerinden ${companyName.trim()} (${contactName.trim()}) tarafından devreye alma talebi oluşturuldu. Seri No: ${serialNo.trim().toUpperCase()}`,
-    });
+      externalActor
+    );
 
     setSubmittedNo(startupNo);
   };

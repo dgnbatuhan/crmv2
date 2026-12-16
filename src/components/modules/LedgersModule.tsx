@@ -45,20 +45,62 @@ export const LedgersModule: React.FC = () => {
   }
 
   const custInvoices = cariApplied
-    ? state.invoices.filter((i) => {
-        if (!canViewDept(i.ownerDepartmentId) || !visibleCustomerIds.has(i.customerId)) return false;
-        if (cariApplied.customerId && i.customerId !== cariApplied.customerId) return false;
-        if (cariApplied.startDate && i.issueDate < cariApplied.startDate) return false;
-        if (cariApplied.endDate && i.issueDate > cariApplied.endDate) return false;
-        if (
-          cariApplied.docNo &&
-          !i.invoiceNo.toLowerCase().includes(cariApplied.docNo.trim().toLowerCase()) &&
-          !i.sourceRef.toLowerCase().includes(cariApplied.docNo.trim().toLowerCase())
-        )
-          return false;
-        return true;
-      })
+    ? state.invoices
+        .filter((i) => {
+          if (i.status === 'Taslak') return false;
+          if (!canViewDept(i.ownerDepartmentId) || !visibleCustomerIds.has(i.customerId)) return false;
+          if (cariApplied.customerId && i.customerId !== cariApplied.customerId) return false;
+          if (cariApplied.startDate && i.issueDate < cariApplied.startDate) return false;
+          if (cariApplied.endDate && i.issueDate > cariApplied.endDate) return false;
+          if (
+            cariApplied.docNo &&
+            !i.invoiceNo.toLowerCase().includes(cariApplied.docNo.trim().toLowerCase()) &&
+            !i.sourceRef.toLowerCase().includes(cariApplied.docNo.trim().toLowerCase())
+          )
+            return false;
+          return true;
+        })
+        .sort((a, b) => a.issueDate.localeCompare(b.issueDate))
     : [];
+
+  type CariLedgerRow = {
+    key: string;
+    date: string;
+    docNo: string;
+    label: string;
+    debit: number;
+    credit: number;
+    runningBalance: number;
+  };
+  const cariRows: CariLedgerRow[] = (() => {
+    let running = 0;
+    const rows: CariLedgerRow[] = [];
+    for (const inv of custInvoices) {
+      running += inv.grandTotal;
+      rows.push({
+        key: `${inv.id}-borc`,
+        date: inv.issueDate,
+        docNo: inv.invoiceNo,
+        label: `${inv.invoiceType} (${inv.sourceRef})`,
+        debit: inv.grandTotal,
+        credit: 0,
+        runningBalance: running,
+      });
+      if (inv.paidAmount > 0) {
+        running -= inv.paidAmount;
+        rows.push({
+          key: `${inv.id}-alacak`,
+          date: inv.issueDate,
+          docNo: `${inv.invoiceNo} / THS`,
+          label: `Tahsilat (${inv.status})`,
+          debit: 0,
+          credit: inv.paidAmount,
+          runningBalance: running,
+        });
+      }
+    }
+    return rows;
+  })();
 
   const prodTransfers = stokApplied
     ? state.warehouseTransfers.filter((t) => {
@@ -252,30 +294,28 @@ export const LedgersModule: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 tabular-nums">
-                  {custInvoices.map((inv) => (
-                    <tr key={inv.id} className="hover:bg-slate-50/70">
-                      <td className="py-3 px-4">{inv.issueDate}</td>
+                  {cariRows.map((row) => (
+                    <tr key={row.key} className="hover:bg-slate-50/70">
+                      <td className="py-3 px-4">{row.date}</td>
                       <td className="py-3 px-4 font-mono font-semibold text-[#0056A4]">
-                        {inv.invoiceNo}
+                        {row.docNo}
                       </td>
-                      <td className="py-3 px-4">
-                        {inv.invoiceType} ({inv.sourceRef})
-                      </td>
+                      <td className="py-3 px-4">{row.label}</td>
                       <td className="py-3 px-4 text-right font-semibold text-slate-900">
-                        {formatAmount(inv.grandTotal)}
+                        {row.debit > 0 ? formatAmount(row.debit) : '—'}
                       </td>
                       <td className="py-3 px-4 text-right font-semibold text-emerald-700">
-                        {formatAmount(inv.paidAmount)}
+                        {row.credit > 0 ? formatAmount(row.credit) : '—'}
                       </td>
                       <td className="py-3 px-4 text-right font-bold text-slate-900">
-                        {formatAmount(inv.grandTotal - inv.paidAmount)}
+                        {formatAmount(row.runningBalance)}
                       </td>
                     </tr>
                   ))}
-                  {custInvoices.length === 0 && (
+                  {cariRows.length === 0 && (
                     <tr>
                       <td colSpan={6} className="py-8 text-center text-slate-400">
-                        Seçili kriterlere uygun fatura / hesap hareketi bulunmuyor.
+                        Seçili kriterlere uygun onaylı fatura / hesap hareketi bulunmuyor.
                       </td>
                     </tr>
                   )}
@@ -385,44 +425,92 @@ export const LedgersModule: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 tabular-nums">
-                  {prodTransfers.map((tr) => (
-                    <tr key={tr.id}>
-                      <td className="py-3 px-4">{tr.date}</td>
-                      <td className="py-3 px-4 font-mono font-semibold text-[#0056A4]">
-                        {tr.transferNo}
-                      </td>
-                      <td className="py-3 px-4">Depolar Arası Sevk</td>
-                      <td className="py-3 px-4">
-                        {tr.sourceWarehouse} → {tr.targetWarehouse}
-                      </td>
-                      <td className="py-3 px-4 text-right font-semibold">{tr.quantity} Adet</td>
-                    </tr>
-                  ))}
-                  {prodShipments.map((sh) => {
-                    const qty = sh.items
-                      .filter((i) => !stokApplied.productId || i.productId === stokApplied.productId)
-                      .reduce((s, i) => s + i.quantity, 0);
-                    return (
-                      <tr key={sh.id}>
-                        <td className="py-3 px-4">{sh.dispatchDate}</td>
+                  {(() => {
+                    type StockMove = {
+                      key: string;
+                      date: string;
+                      docNo: string;
+                      type: string;
+                      route: string;
+                      signedQty: number;
+                    };
+                    const moves: StockMove[] = [];
+                    for (const tr of prodTransfers) {
+                      const signed = stokApplied?.warehouse
+                        ? tr.targetWarehouse === stokApplied.warehouse
+                          ? tr.quantity
+                          : -tr.quantity
+                        : tr.quantity;
+                      moves.push({
+                        key: tr.id,
+                        date: tr.date,
+                        docNo: tr.transferNo,
+                        type: 'Depolar Arası Sevk',
+                        route: `${tr.sourceWarehouse} → ${tr.targetWarehouse}`,
+                        signedQty: signed,
+                      });
+                    }
+                    for (const sh of prodShipments) {
+                      const qty = sh.items
+                        .filter((i) => !stokApplied?.productId || i.productId === stokApplied.productId)
+                        .reduce((s, i) => s + i.quantity, 0);
+                      moves.push({
+                        key: sh.id,
+                        date: sh.dispatchDate,
+                        docNo: sh.waybillNo,
+                        type: `Satış Sevkiyatı (${sh.shipmentNo})`,
+                        route: `${sh.sourceWarehouse} → Müşteri`,
+                        signedQty: -qty,
+                      });
+                    }
+                    if (stokApplied && (!stokApplied.warehouse || stokApplied.warehouse === 'YEDEK PARÇA DEPO')) {
+                      for (const st of state.startups) {
+                        if (!canViewDept(st.ownerDepartmentId)) continue;
+                        if (stokApplied.startDate && st.commissionDate < stokApplied.startDate) continue;
+                        if (stokApplied.endDate && st.commissionDate > stokApplied.endDate) continue;
+                        for (const pt of st.serviceParts || []) {
+                          if (pt.lineType === 'Stok' && pt.status === 'Kullanıldı') {
+                            if (stokApplied.productId && pt.productId !== stokApplied.productId) continue;
+                            moves.push({
+                              key: `${st.id}-${pt.id}`,
+                              date: st.commissionDate,
+                              docNo: st.startupNo,
+                              type: 'Servis Yedek Parça Çıkışı',
+                              route: `YEDEK PARÇA DEPO → ${st.startupNo}`,
+                              signedQty: -pt.quantity,
+                            });
+                          }
+                        }
+                      }
+                    }
+                    moves.sort((a, b) => a.date.localeCompare(b.date));
+                    if (moves.length === 0) {
+                      return (
+                        <tr>
+                          <td colSpan={5} className="py-8 text-center text-slate-400">
+                            Seçili kriterlere uygun depo veya sevkiyat hareketi bulunmuyor.
+                          </td>
+                        </tr>
+                      );
+                    }
+                    return moves.map((mv) => (
+                      <tr key={mv.key}>
+                        <td className="py-3 px-4">{mv.date}</td>
                         <td className="py-3 px-4 font-mono font-semibold text-[#0056A4]">
-                          {sh.waybillNo}
+                          {mv.docNo}
                         </td>
-                        <td className="py-3 px-4">Satış Sevkiyatı ({sh.shipmentNo})</td>
-                        <td className="py-3 px-4">{sh.sourceWarehouse} → Müşteri</td>
-                        <td className="py-3 px-4 text-right font-semibold text-red-600">
-                          -{qty} Adet
+                        <td className="py-3 px-4">{mv.type}</td>
+                        <td className="py-3 px-4">{mv.route}</td>
+                        <td
+                          className={`py-3 px-4 text-right font-semibold ${
+                            mv.signedQty < 0 ? 'text-red-600' : 'text-emerald-700'
+                          }`}
+                        >
+                          {mv.signedQty > 0 ? `+${mv.signedQty}` : mv.signedQty} Adet
                         </td>
                       </tr>
-                    );
-                  })}
-                  {prodTransfers.length === 0 && prodShipments.length === 0 && (
-                    <tr>
-                      <td colSpan={5} className="py-8 text-center text-slate-400">
-                        Seçili kriterlere uygun depo veya sevkiyat hareketi bulunmuyor.
-                      </td>
-                    </tr>
-                  )}
+                    ));
+                  })()}
                 </tbody>
               </table>
             </div>

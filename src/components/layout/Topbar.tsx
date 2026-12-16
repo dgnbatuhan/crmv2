@@ -3,6 +3,7 @@ import {
   Bell,
   Check,
   CheckSquare,
+  LogOut,
   Plus,
   RotateCcw,
   Search,
@@ -19,8 +20,9 @@ interface SearchHit {
   subtitle: string;
 }
 
-export const Topbar: React.FC<{ onNavigateModule?: (m: ModuleId) => void; onOpenNavigation?: () => void }> = ({
+export const Topbar: React.FC<{ onNavigateModule?: (m: ModuleId) => void; onOpenNavigation?: () => void; onLogout?: () => void }> = ({
   onNavigateModule,
+  onLogout,
 }) => {
   const {
     state,
@@ -129,14 +131,18 @@ export const Topbar: React.FC<{ onNavigateModule?: (m: ModuleId) => void; onOpen
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         searchInputRef.current?.focus();
-      } else if (e.key === 'Escape' && searchFocused) {
-        setSearchFocused(false);
-        searchInputRef.current?.blur();
+      } else if (e.key === 'Escape') {
+        if (notifOpen) setNotifOpen(false);
+        if (quickOpen) setQuickOpen(false);
+        if (searchFocused) {
+          setSearchFocused(false);
+          searchInputRef.current?.blur();
+        }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [searchFocused]);
+  }, [searchFocused, notifOpen, quickOpen]);
 
   const searchHits = useMemo<SearchHit[]>(() => {
     const q = globalQuery.trim().toLowerCase();
@@ -476,13 +482,25 @@ export const Topbar: React.FC<{ onNavigateModule?: (m: ModuleId) => void; onOpen
           </div>
 
           <button
-            onClick={resetDemoData}
+            onClick={() => resetDemoData()}
             title="Demo verilerini ve yetkileri başlangıç haline sıfırla"
             className="hidden items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 sm:inline-flex"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span className="hidden md:inline">Sıfırla</span>
           </button>
+
+          {onLogout && (
+            <button
+              type="button"
+              onClick={onLogout}
+              title="Oturumu Kapat"
+              className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50/70 px-2.5 py-1.5 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-100"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Çıkış</span>
+            </button>
+          )}
         </div>
       </div>
     </header>

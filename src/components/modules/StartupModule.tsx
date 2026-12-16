@@ -31,7 +31,14 @@ import { UserSelect } from '../ui/UserSelect';
 import { ModuleKpiStrip } from '../ui/ModuleKpiStrip';
 import { FilterIdleState, PorkodFilterBar, PorkodFilterField } from '../ui/PorkodFilterBar';
 import { exportToCsv } from '../../utils/exportCsv';
-import { getLastMonthDateRange } from '../../utils/dateRange';
+import {
+  addLocalDaysISO,
+  addLocalMonthsISO,
+  addLocalYearsISO,
+  getLastMonthDateRange,
+  getLocalTodayISO,
+} from '../../utils/dateRange';
+import { generateDocumentNo } from '../../utils/documentNumbers';
 
 const ALL_SERVICE_TYPES: ServiceWorkOrderType[] = [
   'DEVREYE ALMA',
@@ -70,9 +77,12 @@ export const StartupModule: React.FC<{
     state,
     activeUser,
     activeCompany,
+    systemSettings,
     hasModulePerm,
+    canViewDept,
     fieldAccess,
     formatAmount,
+    notify,
     addStartup,
     updateStartup,
     addMaintenanceQuote,
@@ -84,6 +94,7 @@ export const StartupModule: React.FC<{
   const serialAccess = fieldAccess('serialNumbers');
   const warrantyAccess = fieldAccess('warrantyTerms');
   const priceAccess = fieldAccess('unitPrice');
+  const costAccess = fieldAccess('costMargin');
 
   const [selected, setSelected] = useState<StartupForm | null>(null);
   const [detailTab, setDetailTab] = useState<'detay' | 'islemler' | 'parca' | 'hakedis'>('detay');
@@ -185,8 +196,10 @@ export const StartupModule: React.FC<{
     setLoadingMore(false);
   };
 
+  const scopedStartups = state.startups.filter((st) => canViewDept(st.ownerDepartmentId));
+
   const filteredStartups = appliedFilters
-    ? state.startups
+    ? scopedStartups
         .filter((startup) =>
           liveStartupResultIds ? liveStartupResultIds.has(startup.id) : true
         )
@@ -325,25 +338,38 @@ export const StartupModule: React.FC<{
 
   const handleCreateMaintenanceQuote = (form: StartupForm) => {
     if (!maintPerm.create) return;
-    const nextNo = 13 + state.maintenanceQuotes.length;
-    const nextMaint = new Date();
-    nextMaint.setMonth(nextMaint.getMonth() + 6);
-    const validUntil = new Date();
-    validUntil.setDate(validUntil.getDate() + 30);
+    const existingMq = state.maintenanceQuotes.find((mq) => mq.startupFormId === form.id);
+    if (existingMq) {
+      notify(
+        'warning',
+        'Bakım Teklifi Zaten Mevcut',
+        `${form.startupNo} için ${existingMq.quoteNo} numaralı sözleşme teklifi zaten oluşturulmuş.`
+      );
+      return;
+    }
+    const quoteNo = generateDocumentNo(
+      systemSettings.seriesPrefixes.maintenance,
+      'BKM',
+      state.maintenanceQuotes.map((m) => m.quoteNo),
+      { pad: 3 }
+    );
+    const todayISO = getLocalTodayISO();
+    const nextMaintISO = addLocalMonthsISO(6, todayISO);
+    const validUntilISO = addLocalDaysISO(30, todayISO);
 
     addMaintenanceQuote({
       id: `mq-${Date.now()}`,
-      quoteNo: `BKM2026-0${nextNo}`,
+      quoteNo,
       startupFormId: form.id,
       customerId: form.customerId ?? state.customers[0]?.id ?? '',
-      ownerDepartmentId: 'dept-sales',
+      ownerDepartmentId: activeUser.departmentId || 'dept-service',
       type: 'Bakım + Garanti Uzatma',
       slaTier: 'Gold',
       autoRenew: true,
       extensionYears: 2,
       maintenanceIntervalMonths: 6,
-      nextMaintenanceDate: nextMaint.toISOString().slice(0, 10),
-      validUntil: validUntil.toISOString().slice(0, 10),
+      nextMaintenanceDate: nextMaintISO,
+      validUntil: validUntilISO,
       status: 'Taslak',
       items: [
         {
@@ -352,11 +378,12 @@ export const StartupModule: React.FC<{
           quantity: form.serialNumbers.length || 1,
           unitPrice: 32000,
           discountPercent: 5,
-          vatRate: 20,
+          vatRate: systemSettings.defaultVatRate ?? 20,
         },
       ],
       notes: `${form.startupNo} devreye alma kaydı sonrası oluşturuldu.`,
     });
+    notify('success', 'Bakım Teklifi Oluşturuldu', `${quoteNo} taslak olarak açıldı.`);
     setSelected(null);
     onNavigateMaintenance?.();
   };
@@ -364,48 +391,43 @@ export const StartupModule: React.FC<{
   const handleManualCreate = (e: React.FormEvent) => {
     e.preventDefault();
     if (!serialInput.trim() || !serviceType || !custId) {
-      window.alert('Lütfen Servis Tipi, Cari ve Cihaz Seri No alanlarını doldurunuz.');
+      notify('warning', 'Eksik Bilgi', 'Lütfen Servis Tipi, Cari ve Cihaz Seri No alanlarını doldurunuz.');
       return;
     }
-    const nextNo = 21 + state.startups.length;
-    const d = commDate ? new Date(commDate) : new Date();
-    const wEnd = new Date(d);
-    wEnd.setFullYear(wEnd.getFullYear() + 2);
+    const startupNo = generateDocumentNo(
+      systemSettings.seriesPrefixes.startup,
+      'TS',
+      state.startups.map((s) => s.startupNo),
+      { pad: 3 }
+    );
+    const baseCommDate = commDate || getLocalTodayISO();
+    const wEndISO = addLocalYearsISO(2, baseCommDate);
     addStartup({
       id: `stp-${Date.now()}`,
-      startupNo: `TS-2026-0${nextNo}`,
+      startupNo,
       serviceType,
       requestSource: 'İç Operasyon',
       serviceMovement: 'Yerinde Teknik Servis',
       customerId: custId,
       shippingAddressId: addrId || selectedCust?.addresses[0]?.id,
-      ownerDepartmentId: 'dept-service',
+      ownerDepartmentId: activeUser.departmentId || 'dept-service',
       engineerName: engineer || activeUser.name,
-      commissionDate: commDate,
-      warrantyEndDate: wEnd.toISOString().slice(0, 10),
+      commissionDate: baseCommDate,
+      warrantyEndDate: wEndISO,
       status: 'İlk Kayıt',
       serialNumbers: serialInput
         .split(',')
         .map((s) => s.trim().toUpperCase())
         .filter(Boolean),
+      measurementsAvailable: false,
       measurements: {
-        inputVoltageV: 400,
-        outputVoltageV: 230,
-        inputR: 230,
-        inputS: 230,
-        inputT: 230,
-        outputR: 230,
-        outputS: 230,
-        outputT: 230,
-        inputNeutralGroundV: 0.8,
-        frequencyHz: 50.0,
+        inputVoltageV: 0,
+        outputVoltageV: 0,
+        frequencyHz: 0,
         loadPercent: 0,
-        batteryVoltageV: 216,
-        batteryBrand: 'Tunçmatik / Rocket',
-        batteryAh: 9,
-        batteryCount: 40,
-        ambientTempC: 21,
-        groundingOk: true,
+        batteryVoltageV: 0,
+        ambientTempC: 0,
+        groundingOk: false,
       },
       travelBranch: 'Merkez Servis',
       travelKm: 0,
@@ -413,6 +435,7 @@ export const StartupModule: React.FC<{
       customerSignatory: '',
       notes,
     });
+    notify('success', 'İş Emri Açıldı', `${startupNo} oluşturuldu.`);
     setSerialInput('');
     setNotes('');
     setCreateOpen(false);
@@ -535,7 +558,7 @@ export const StartupModule: React.FC<{
                 st.startupNo,
                 st.serviceType ?? 'Belirtilmemiş',
                 c?.name ?? st.externalCustomerName ?? '',
-                st.serialNumbers.join(', '),
+                serialAccess === 'hidden' ? '•••' : st.serialNumbers.join(', '),
                 st.engineerName,
                 st.commissionDate,
                 st.status,
@@ -554,7 +577,7 @@ export const StartupModule: React.FC<{
         />
       ) : (
       <>
-      {selectedStartupIds.size > 0 && (
+      {selectedStartupIds.size > 0 && perm.edit && (
         <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 p-2 text-xs">
           <strong>{selectedStartupIds.size} iş emri seçildi</strong>
           <select value={bulkEngineer} onChange={(event) => setBulkEngineer(event.target.value)} className="rounded border px-2 py-1">
@@ -998,15 +1021,20 @@ export const StartupModule: React.FC<{
 
             {/* TAB 4: HAKEDİŞ (YETKİLİ SERVİS / YOL) */}
             {detailTab === 'hakedis' && (
+              costAccess === 'hidden' ? (
+                <div className="p-4 rounded-md border border-slate-200 bg-slate-50 text-slate-500 text-xs">
+                  Hakediş ve maliyet verileri rolünüz için gizlenmiştir.
+                </div>
+              ) : (
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 border border-slate-200 rounded-md p-4">
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Çıkış Şubesi</label>
                   <input
                     type="text"
-                    disabled={!perm.edit}
+                    disabled={!perm.edit || costAccess !== 'edit'}
                     value={selected.travelBranch ?? 'Merkez Servis'}
                     onChange={(e) => patchSelected({ travelBranch: e.target.value })}
-                    className="w-full border border-slate-300 rounded px-2.5 py-1.5 bg-white"
+                    className="w-full border border-slate-300 rounded px-2.5 py-1.5 bg-white disabled:bg-slate-50"
                   />
                 </div>
                 <div>
@@ -1015,31 +1043,33 @@ export const StartupModule: React.FC<{
                   </label>
                   <input
                     type="number"
-                    disabled={!perm.edit}
+                    min={0}
+                    disabled={!perm.edit || costAccess !== 'edit'}
                     value={selected.travelKm ?? 0}
                     onChange={(e) =>
                       patchSelected({
-                        travelKm: Number(e.target.value),
-                        travelFeeTRY: Number(e.target.value) * 12.5,
+                        travelKm: Math.max(0, Number(e.target.value) || 0),
+                        travelFeeTRY: Math.max(0, Number(e.target.value) || 0) * 12.5,
                       })
                     }
-                    className="w-full border border-slate-300 rounded px-2.5 py-1.5 bg-white"
+                    className="w-full border border-slate-300 rounded px-2.5 py-1.5 bg-white disabled:bg-slate-50"
                   />
                 </div>
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Yol Ücreti (TL)</label>
                   <input
                     type="number"
-                    disabled={!perm.edit}
+                    min={0}
+                    disabled={!perm.edit || costAccess !== 'edit'}
                     value={selected.travelFeeTRY ?? 0}
-                    onChange={(e) => patchSelected({ travelFeeTRY: Number(e.target.value) })}
-                    className="w-full border border-slate-300 rounded px-2.5 py-1.5 bg-white font-semibold"
+                    onChange={(e) => patchSelected({ travelFeeTRY: Math.max(0, Number(e.target.value) || 0) })}
+                    className="w-full border border-slate-300 rounded px-2.5 py-1.5 bg-white font-semibold disabled:bg-slate-50"
                   />
                 </div>
                 <label className="sm:col-span-3 flex items-center gap-2 pt-1 cursor-pointer">
                   <input
                     type="checkbox"
-                    disabled={!perm.edit}
+                    disabled={!perm.edit || costAccess !== 'edit'}
                     checked={selected.hakedisPaid ?? false}
                     onChange={(e) => patchSelected({ hakedisPaid: e.target.checked })}
                   />
@@ -1048,6 +1078,7 @@ export const StartupModule: React.FC<{
                   </span>
                 </label>
               </div>
+              )
             )}
 
             <div className="pt-3 border-t border-slate-200 flex flex-wrap justify-between gap-2">
@@ -1103,7 +1134,7 @@ export const StartupModule: React.FC<{
               Cari (En az 3 harf yazın veya tablo ikonundan seçin)
             </label>
             <CustomerLookup
-              customers={state.customers}
+              customers={state.customers.filter((c) => canViewDept(c.ownerDepartmentId))}
               value={custId}
               onChange={(cid) => {
                 setCustId(cid);
@@ -1190,9 +1221,10 @@ export const StartupModule: React.FC<{
       <PrintTemplateModal
         payload={printPayload}
         onClose={() => setPrintPayload(null)}
-        customers={state.customers}
+        customers={state.customers.filter((c) => canViewDept(c.ownerDepartmentId))}
         products={state.products}
         companyFullName={activeCompany.fullName}
+        hideFinancials={priceAccess === 'hidden'}
       />
     </div>
   );
