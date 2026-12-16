@@ -573,7 +573,19 @@ export const PorkodFilterBar: React.FC<PorkodFilterBarProps> = ({
   const [highlightedIdx, setHighlightedIdx] = useState(0);
   const [tableModalField, setTableModalField] = useState<PorkodFilterField | null>(null);
   const [tableQuery, setTableQuery] = useState('');
+  const [localSearching, setLocalSearching] = useState(false);
+  const searchPulseTimerRef = useRef<number | null>(null);
   const tableSearchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    return () => {
+      if (searchPulseTimerRef.current !== null) {
+        window.clearTimeout(searchPulseTimerRef.current);
+      }
+    };
+  }, []);
+
+  const isSearching = loading || localSearching;
 
   const datasetsByKey = useMemo(() => {
     const map: Record<string, FilterLookupDataset> = {};
@@ -601,6 +613,14 @@ export const PorkodFilterBar: React.FC<PorkodFilterBarProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setFocusedFieldKey(null);
+    if (searchPulseTimerRef.current !== null) {
+      window.clearTimeout(searchPulseTimerRef.current);
+    }
+    setLocalSearching(true);
+    searchPulseTimerRef.current = window.setTimeout(() => {
+      setLocalSearching(false);
+      searchPulseTimerRef.current = null;
+    }, 320);
     onSearch();
   };
 
@@ -805,8 +825,17 @@ export const PorkodFilterBar: React.FC<PorkodFilterBarProps> = ({
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
               <div className="text-[11px] text-slate-500">
-                {warningText ? (
+                {isSearching ? (
+                  <span className="inline-flex items-center gap-1.5 text-[#0056A4] font-semibold">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    Kayıtlar sorgulanıyor...
+                  </span>
+                ) : warningText ? (
                   <span className="text-amber-700 font-medium">{warningText}</span>
+                ) : hasSearched && resultCount === 0 ? (
+                  <span className="text-amber-700 font-medium">
+                    Sorgu tamamlandı — kriterlere uyan kayıt bulunamadı (0).
+                  </span>
                 ) : (
                   <span>{helperText}</span>
                 )}
@@ -815,7 +844,7 @@ export const PorkodFilterBar: React.FC<PorkodFilterBarProps> = ({
                 <button
                   type="button"
                   onClick={onReset}
-                  disabled={loading}
+                  disabled={isSearching}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-300 bg-white text-slate-700 font-semibold hover:bg-slate-50 disabled:opacity-60"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
@@ -823,15 +852,15 @@ export const PorkodFilterBar: React.FC<PorkodFilterBarProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={loading}
+                  disabled={isSearching}
                   className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-md bg-[#0056A4] text-white font-semibold hover:bg-[#004485] shadow-2xs disabled:opacity-60"
                 >
-                  {loading ? (
+                  {isSearching ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   ) : (
                     <Search className="w-3.5 h-3.5" />
                   )}
-                  {loading ? 'Sorgulanıyor...' : 'Ara'}
+                  {isSearching ? 'Sorgulanıyor...' : 'Ara'}
                 </button>
               </div>
             </div>
@@ -942,24 +971,43 @@ export const FilterIdleState: React.FC<{
   description?: string;
   onSearch: () => void;
   loading?: boolean;
-}> = ({ title, description, onSearch, loading = false }) => (
-  <div className="bg-white border border-slate-200 rounded-lg shadow-2xs py-12 px-6 text-center">
-    <div className="w-11 h-11 rounded-full bg-blue-50 text-[#0056A4] flex items-center justify-center mx-auto mb-3">
-      {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : <Search className="w-5 h-5" />}
+}> = ({ title, description, onSearch, loading = false }) => {
+  const [localSearching, setLocalSearching] = useState(false);
+  const timerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    };
+  }, []);
+  const isSearching = loading || localSearching;
+  const handlePromptSearch = () => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    setLocalSearching(true);
+    timerRef.current = window.setTimeout(() => {
+      setLocalSearching(false);
+      timerRef.current = null;
+    }, 320);
+    onSearch();
+  };
+  return (
+    <div className="bg-white border border-slate-200 rounded-lg shadow-2xs py-12 px-6 text-center">
+      <div className="w-11 h-11 rounded-full bg-blue-50 text-[#0056A4] flex items-center justify-center mx-auto mb-3">
+        {isSearching ? <Loader2 className="w-5 h-5 animate-spin" /> : <Search className="w-5 h-5" />}
+      </div>
+      <h3 className="text-sm font-bold text-slate-800">{title}</h3>
+      <p className="text-xs text-slate-500 max-w-md mx-auto mt-1">
+        {description ||
+          'Sayfanın kasmaması için kayıtlar otomatik yüklenmez. Yukarıdaki filtreleri doldurup Ara butonuna tıklayarak ilgili kayıtları çağırabilirsiniz.'}
+      </p>
+      <button
+        type="button"
+        onClick={handlePromptSearch}
+        disabled={isSearching}
+        className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-[#0056A4] text-white text-xs font-semibold hover:bg-[#004485] disabled:opacity-60"
+      >
+        {isSearching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+        {isSearching ? 'Sorgulanıyor...' : 'Ara ve Kayıtları Getir'}
+      </button>
     </div>
-    <h3 className="text-sm font-bold text-slate-800">{title}</h3>
-    <p className="text-xs text-slate-500 max-w-md mx-auto mt-1">
-      {description ||
-        'Sayfanın kasmaması için kayıtlar otomatik yüklenmez. Yukarıdaki filtreleri doldurup Ara butonuna tıklayarak ilgili kayıtları çağırabilirsiniz.'}
-    </p>
-    <button
-      type="button"
-      onClick={onSearch}
-      disabled={loading}
-      className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-[#0056A4] text-white text-xs font-semibold hover:bg-[#004485] disabled:opacity-60"
-    >
-      {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
-      {loading ? 'Sorgulanıyor...' : 'Ara ve Kayıtları Getir'}
-    </button>
-  </div>
-);
+  );
+};
