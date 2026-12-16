@@ -1,4 +1,4 @@
-import { AgentDefinition, AgentConfig, AgentResult, AgentFinding, AgentStatus } from '../agent-hub';
+import { AgentDefinition, AgentConfig, AgentResult, AgentFinding, AgentStatus, AgentSeverity } from '../agent-hub';
 
 export function createHealthCheckAgent(): AgentDefinition {
   const config: AgentConfig = {

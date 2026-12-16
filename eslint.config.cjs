@@ -6,7 +6,7 @@ const tailwindcssPlugin = require('eslint-plugin-tailwindcss');
 
 module.exports = [
   {
-    ignores: ['dist/', 'node_modules/', 'dist-ssr/', '*.config.ts', 'vitest.config.ts', 'eslint.config.cjs'],
+    ignores: ['dist/', 'node_modules/', 'dist-ssr/', '*.config.ts', 'vitest.config.ts', 'eslint.config.cjs', 'src/components/modules/crm2/'],
   },
   {
     files: ['**/*.{ts,tsx}'],

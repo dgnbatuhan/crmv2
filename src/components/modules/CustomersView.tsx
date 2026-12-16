@@ -6,7 +6,6 @@ import {
   MapPin,
   Plus,
   Save,
-  Search,
 } from 'lucide-react';
 import { useCRM } from '../../context/CRMContext';
 import { Customer } from '../../types/crm';
@@ -809,7 +808,7 @@ export const CustomersView: React.FC = () => {
           <div className="space-y-4 text-xs">
             {editDraft.porkodRecordIncomplete && (
               <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-amber-900">
-                Bu cari, Porkod liste sorgusundan kısmi verilerle oluşturuldu. Kredi riski ve ek cari/şube ayrıntıları burada bulunmayabilir; eksik alanları ERP'de doğrulamadan kullanmayın.
+                Bu cari, Porkod liste sorgusundan kısmi verilerle oluşturuldu. Kredi riski ve ek cari/şube ayrıntıları burada bulunmayabilir; eksik alanları ERP&apos;de doğrulamadan kullanmayın.
               </div>
             )}
             <div className="flex flex-wrap gap-1 border-b border-slate-200">

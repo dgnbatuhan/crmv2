@@ -726,7 +726,6 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return order;
     }
     const changedCommercialTerms = !previous || commercialTermsChanged(previous, order);
-    const canApprove = getModulePermission(activeRole, 'approvals').approve;
 
     // Orders converted directly from an already-approved quote inherit approval unless terms exceed policy
     if (

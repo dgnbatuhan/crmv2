@@ -1,4 +1,5 @@
 import { AgentDefinition, AgentConfig, AgentResult, AgentFinding, AgentStatus } from '../agent-hub';
+import { loadAgentCrmSnapshot } from './agent-data-source';
 
 export function createRBACAgent(): AgentDefinition {
   const config: AgentConfig = {
@@ -17,7 +18,7 @@ export function createRBACAgent(): AgentDefinition {
     let status: AgentStatus = 'healthy';
 
     try {
-      const crm = JSON.parse(localStorage.getItem('tuncmatik_crm_enterprise_v11') || '{}');
+      const crm = await loadAgentCrmSnapshot();
       const roles = crm.roles || [];
 
       for (const role of roles) {

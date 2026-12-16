@@ -23,12 +23,12 @@ export const CustomerLookup: React.FC<{
   // Keep input synced when value changes externally (including reset to '')
   React.useEffect(() => {
     if (!value) {
-      setQuery('');
+      setTimeout(() => setQuery(''), 0);
       return;
     }
     const cur = customers.find((c) => c.id === value);
     if (cur) {
-      setQuery(`${cur.code} — ${cur.name}`);
+      setTimeout(() => setQuery(`${cur.code} — ${cur.name}`), 0);
     }
   }, [value, customers]);
 
@@ -111,7 +111,7 @@ export const CustomerLookup: React.FC<{
         <div className="absolute z-40 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-md shadow-lg max-h-52 overflow-y-auto">
           {matches.length === 0 ? (
             <div className="px-3 py-2.5 text-xs text-slate-400">
-              "{query}" ile eşleşen cari bulunamadı. Detaylı arama için tablo ikonuna tıklayın.
+              &quot;{query}&quot; ile eşleşen cari bulunamadı. Detaylı arama için tablo ikonuna tıklayın.
             </div>
           ) : (
             matches.map((c) => (
@@ -247,12 +247,12 @@ export const ProductLookup: React.FC<{
 
   React.useEffect(() => {
     if (!value) {
-      setQuery('');
+      setTimeout(() => setQuery(''), 0);
       return;
     }
     const cur = products.find((p) => p.id === value);
     if (cur) {
-      setQuery(`${cur.sku} — ${cur.name}`);
+      setTimeout(() => setQuery(`${cur.sku} — ${cur.name}`), 0);
     }
   }, [value, products]);
 

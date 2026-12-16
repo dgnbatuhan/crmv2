@@ -103,8 +103,10 @@ export const OrdersModule: React.FC<{
   useEffect(() => {
     if (!createOpen) return;
     let active = true;
-    setPorkodOptionsLoading(true);
-    setPorkodOptionsError('');
+    setTimeout(() => {
+      setPorkodOptionsLoading(true);
+      setPorkodOptionsError('');
+    }, 0);
     void getPorkodDocumentOptions('order').then((result) => {
       if (!active) return;
       if (result.ok) {
@@ -879,7 +881,7 @@ export const OrdersModule: React.FC<{
             {(['Hazırlanıyor', 'Onay Bekliyor', 'İptal Edildi'] as SalesOrderStatus[]).map((status) => <option key={status} value={status}>{status}</option>)}
           </select>
           <button type="button" disabled={!perm.edit || (!bulkSalesRep && !bulkOrderStatus)} onClick={() => void applyBulkOrderChanges()} className="rounded bg-[#0056A4] px-3 py-1 font-semibold text-white disabled:opacity-40">Uygula</button>
-          <button type="button" onClick={() => exportToCsv('secili_siparisler', ['Sipariş No', 'Tarih', 'Cari', 'Sorumlu', 'Durum'], filteredOrders.filter((order) => selectedOrderIds.has(order.id)).map((order) => [order.orderNo, order.orderDate, state.customers.find((customer) => customer.id === order.customerId)?.name ?? '', order.salesRepCode, order.status]))} className="rounded border px-3 py-1 font-semibold">Seçilenleri Excel'e Aktar</button>
+          <button type="button" onClick={() => exportToCsv('secili_siparisler', ['Sipariş No', 'Tarih', 'Cari', 'Sorumlu', 'Durum'], filteredOrders.filter((order) => selectedOrderIds.has(order.id)).map((order) => [order.orderNo, order.orderDate, state.customers.find((customer) => customer.id === order.customerId)?.name ?? '', order.salesRepCode, order.status]))} className="rounded border px-3 py-1 font-semibold">Seçilenleri Excel&apos;e Aktar</button>
           <button type="button" onClick={() => setSelectedOrderIds(new Set())} className="px-2 py-1 text-slate-600">Seçimi temizle</button>
         </div>
       )}

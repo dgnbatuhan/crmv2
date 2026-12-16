@@ -1,4 +1,5 @@
 import { AgentDefinition, AgentConfig, AgentResult, AgentFinding, AgentStatus } from '../agent-hub';
+import { loadAgentCrmSnapshot } from './agent-data-source';
 
 export function createBackupAgent(): AgentDefinition {
   const config: AgentConfig = {
@@ -103,7 +104,7 @@ export function createBackupAgent(): AgentDefinition {
 
       // 4. Check seed data availability (recovery source)
       try {
-        const crm = JSON.parse(localStorage.getItem('tuncmatik_crm_enterprise_v11') || '{}');
+        const crm = await loadAgentCrmSnapshot();
         const hasCustomers = Array.isArray(crm.customers) && crm.customers.length > 0;
         const hasProducts = Array.isArray(crm.products) && crm.products.length > 0;
         if (!hasCustomers || !hasProducts) {

@@ -338,8 +338,10 @@ export const QuotesModule: React.FC<{ onNavigateOrders?: () => void }> = ({
   useEffect(() => {
     if (!createOpen && !selected) return;
     let active = true;
-    setPorkodOptionsLoading(true);
-    setPorkodOptionsError('');
+    setTimeout(() => {
+      setPorkodOptionsLoading(true);
+      setPorkodOptionsError('');
+    }, 0);
     void getPorkodDocumentOptions('quote').then((result) => {
       if (!active) return;
       if (result.ok) {
@@ -974,7 +976,7 @@ export const QuotesModule: React.FC<{ onNavigateOrders?: () => void }> = ({
               {(['Hazırlanıyor', 'Onay Bekliyor', 'İptal Edildi'] as QuoteStatus[]).map((status) => <option key={status} value={status}>{status}</option>)}
             </select>
             <button type="button" disabled={!bulkSalesRep && !bulkQuoteStatus} onClick={() => void applyBulkQuoteChanges()} className="rounded bg-[#0056A4] px-3 py-1 font-semibold text-white disabled:opacity-40">Uygula</button>
-            <button type="button" onClick={() => exportToCsv('secili_teklifler', ['Teklif No', 'Tarih', 'Cari', 'Sorumlu', 'Durum'], filteredQuotes.filter((quote) => selectedQuoteIds.has(quote.id)).map((quote) => [quote.quoteNo, quote.issueDate, state.customers.find((customer) => customer.id === quote.customerId)?.name ?? '', quote.salesRepCode, quote.status]))} className="rounded border px-3 py-1 font-semibold">Seçilenleri Excel'e Aktar</button>
+            <button type="button" onClick={() => exportToCsv('secili_teklifler', ['Teklif No', 'Tarih', 'Cari', 'Sorumlu', 'Durum'], filteredQuotes.filter((quote) => selectedQuoteIds.has(quote.id)).map((quote) => [quote.quoteNo, quote.issueDate, state.customers.find((customer) => customer.id === quote.customerId)?.name ?? '', quote.salesRepCode, quote.status]))} className="rounded border px-3 py-1 font-semibold">Seçilenleri Excel&apos;e Aktar</button>
             <button type="button" onClick={() => setSelectedQuoteIds(new Set())} className="px-2 py-1 text-slate-600">Seçimi temizle</button>
           </div>
         )}

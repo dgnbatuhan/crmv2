@@ -5,7 +5,7 @@ import { AccessDeniedBanner, PageHeader } from '../ui/CorporateUI';
 import { calcLineTotals } from '../../utils/permissions';
 import { ApprovalHistoryEntry } from '../../types/crm';
 
-type ApprovalItem = {
+interface ApprovalItem {
   id: string;
   kind: 'quote' | 'order';
   documentNo: string;

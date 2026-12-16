@@ -92,7 +92,6 @@ export const StartupModule: React.FC<{
   const perm = hasModulePerm('startup');
   const maintPerm = hasModulePerm('maintenance');
   const serialAccess = fieldAccess('serialNumbers');
-  const warrantyAccess = fieldAccess('warrantyTerms');
   const priceAccess = fieldAccess('unitPrice');
   const costAccess = fieldAccess('costMargin');
 
@@ -589,7 +588,7 @@ export const StartupModule: React.FC<{
             {ALL_STATUSES.map((status) => <option key={status} value={status}>{status}</option>)}
           </select>
           <button type="button" disabled={!perm.edit || (!bulkEngineer && !bulkStartupStatus)} onClick={applyBulkStartupChanges} className="rounded bg-[#0056A4] px-3 py-1 font-semibold text-white disabled:opacity-40">Uygula</button>
-          <button type="button" onClick={() => exportToCsv('secili_teknik_is_emirleri', ['İş Emri No', 'Cari', 'Seri No', 'Sorumlu', 'Tarih', 'Durum'], filteredStartups.filter((item) => selectedStartupIds.has(item.id)).map((item) => [item.startupNo, state.customers.find((customer) => customer.id === item.customerId)?.name ?? item.externalCustomerName ?? '', item.serialNumbers.join(', '), item.engineerName, item.commissionDate, item.status]))} className="rounded border px-3 py-1 font-semibold">Seçilenleri Excel'e Aktar</button>
+          <button type="button" onClick={() => exportToCsv('secili_teknik_is_emirleri', ['İş Emri No', 'Cari', 'Seri No', 'Sorumlu', 'Tarih', 'Durum'], filteredStartups.filter((item) => selectedStartupIds.has(item.id)).map((item) => [item.startupNo, state.customers.find((customer) => customer.id === item.customerId)?.name ?? item.externalCustomerName ?? '', item.serialNumbers.join(', '), item.engineerName, item.commissionDate, item.status]))} className="rounded border px-3 py-1 font-semibold">Seçilenleri Excel&apos;e Aktar</button>
           <button type="button" onClick={() => setSelectedStartupIds(new Set())} className="px-2 py-1 text-slate-600">Seçimi temizle</button>
         </div>
       )}
@@ -715,7 +714,7 @@ export const StartupModule: React.FC<{
                   }
                   className="w-full border border-slate-300 rounded px-2 py-1.5 bg-white font-semibold"
                 >
-                  <option value="">ERP'de servis tipi eşlenmedi</option>
+                  <option value="">ERP&apos;de servis tipi eşlenmedi</option>
                   {ALL_SERVICE_TYPES.map((t) => (
                     <option key={t} value={t}>
                       {t}
@@ -788,7 +787,7 @@ export const StartupModule: React.FC<{
               <div className="space-y-4">
                 {selected.measurementsAvailable === false ? (
                   <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-amber-900">
-                    Porkod iş emri sorgusu elektriksel ölçüm değerlerini sağlamıyor. ERP'den gelmeyen değerler uydurulmuş ölçüm olarak gösterilmez.
+                    Porkod iş emri sorgusu elektriksel ölçüm değerlerini sağlamıyor. ERP&apos;den gelmeyen değerler uydurulmuş ölçüm olarak gösterilmez.
                   </div>
                 ) : (
                   <>

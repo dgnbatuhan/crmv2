@@ -508,10 +508,6 @@ export const PipelineModule: React.FC<{
     });
   }, [state, visibleStages, activeUser, hasModulePerm, isSystemAdmin]);
 
-  if (!perm.view) {
-    return <AccessDeniedBanner moduleName="Süreç Hattı (Kanban)" />;
-  }
-
   const dateRange = useMemo(() => {
     if (dateWindow === 'all') return { start: '', end: '', error: '' };
     if (dateWindow === 'custom') {
@@ -534,6 +530,10 @@ export const PipelineModule: React.FC<{
       error: '',
     };
   }, [dateWindow, customDateStart, customDateEnd]);
+
+  if (!perm.view) {
+    return <AccessDeniedBanner moduleName="Süreç Hattı (Kanban)" />;
+  }
 
   const filteredCards = cards.filter((card) => {
     if (dateRange.error) return false;

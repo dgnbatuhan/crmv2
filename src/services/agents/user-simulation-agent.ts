@@ -1,4 +1,5 @@
 import { AgentDefinition, AgentConfig, AgentResult, AgentFinding, AgentStatus } from '../agent-hub';
+import { loadAgentCrmSnapshot } from './agent-data-source';
 
 export function createUserSimulationAgent(): AgentDefinition {
   const config: AgentConfig = {
@@ -7,7 +8,7 @@ export function createUserSimulationAgent(): AgentDefinition {
     description: 'Müşteri → Teklif → Sipariş → Sevkiyat → Fatura akışını simüle eder',
     intervalMs: 60000,
     enabled: true,
-    autoFix: false,
+    autoFix: true,
   };
 
   const run = async (): Promise<AgentResult> => {
@@ -16,7 +17,7 @@ export function createUserSimulationAgent(): AgentDefinition {
     let status: AgentStatus = 'healthy';
 
     try {
-      const crm = JSON.parse(localStorage.getItem('tuncmatik_crm_enterprise_v11') || '{}');
+      const crm = await loadAgentCrmSnapshot();
       const customers = crm.customers || [];
       const quotes = crm.quotes || [];
       const orders = crm.orders || [];

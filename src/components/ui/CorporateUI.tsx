@@ -1,5 +1,5 @@
 import React from 'react';
-import { Lock, ShieldAlert, X } from 'lucide-react';
+import { ShieldAlert, X } from 'lucide-react';
 import { FieldAccess } from '../../types/crm';
 
 export const StatusBadge: React.FC<{ status: string }> = ({ status }) => {
@@ -100,7 +100,10 @@ export const Modal: React.FC<{
 }> = ({ open, onClose, title, subtitle, maxWidth = 'max-w-2xl', children }) => {
   const modalIdRef = React.useRef<symbol>(Symbol('modal'));
   const onCloseRef = React.useRef(onClose);
-  onCloseRef.current = onClose;
+
+  React.useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   React.useEffect(() => {
     if (!open) return;

@@ -63,7 +63,7 @@ export const LedgersModule: React.FC = () => {
         .sort((a, b) => a.issueDate.localeCompare(b.issueDate))
     : [];
 
-  type CariLedgerRow = {
+  interface CariLedgerRow {
     key: string;
     date: string;
     docNo: string;
@@ -426,7 +426,7 @@ export const LedgersModule: React.FC = () => {
                 </thead>
                 <tbody className="divide-y divide-slate-100 tabular-nums">
                   {(() => {
-                    type StockMove = {
+                    interface StockMove {
                       key: string;
                       date: string;
                       docNo: string;

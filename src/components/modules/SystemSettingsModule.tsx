@@ -65,7 +65,7 @@ export const SystemSettingsModule: React.FC = () => {
   const [tab, setTab] = useState<SettingsTab>('general');
   const [draft, setDraft] = useState<SystemSettings>(systemSettings);
   React.useEffect(() => {
-    setDraft(systemSettings);
+    setTimeout(() => setDraft(systemSettings), 0);
   }, [systemSettings]);
   const [savedToast, setSavedToast] = useState(false);
   const [syncing, setSyncing] = useState(false);

@@ -1,4 +1,5 @@
 import { AgentDefinition, AgentConfig, AgentResult, AgentFinding, AgentStatus } from '../agent-hub';
+import { loadAgentCrmSnapshot } from './agent-data-source';
 
 export function createAuditLogAgent(): AgentDefinition {
   const config: AgentConfig = {
@@ -21,7 +22,7 @@ export function createAuditLogAgent(): AgentDefinition {
     let status: AgentStatus = 'healthy';
 
     try {
-      const crm = JSON.parse(localStorage.getItem('tuncmatik_crm_enterprise_v11') || '{}');
+      const crm = await loadAgentCrmSnapshot();
       const logs = crm.auditLogs || [];
 
       // 1. Failed login attempts (brute force detection)

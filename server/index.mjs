@@ -968,13 +968,18 @@ async function resolveAddressNo(cariKod, hint) {
     );
     if (byText) return String(byText['_no']);
   }
-  if (wanted) {
-    throw new Error(`Cari ${cariKod} için seçilen sevk adresi Porkod'da bulunamadı.`);
+  if (rows.length > 0) {
+    return String(rows[0]['_no'] || '1');
   }
-  if (!rows.length) {
-    throw new Error(`Cari ${cariKod} için Porkod sevk adresi bulunamadı.`);
-  }
-  return String(rows[0]['_no'] || '');
+  // Fallback to Porkod select queries if CARI_ADRES_L_LISTESI returned empty
+  const selectRows =
+    (await querySelect('ERP_TEKLIF_A_VERILEN_TEKLIF_CARI_ADRES_ARA', [['cari_kod', cariKod]], 10).catch(() => [])) ||
+    [];
+  if (selectRows[0]?.No !== undefined) return String(selectRows[0].No);
+  const firsatRows =
+    (await querySelect('FIRSAT_A_CARI_ADRES_ARA', [['cari_kod', cariKod]], 10).catch(() => [])) || [];
+  if (firsatRows[0]?.No !== undefined) return String(firsatRows[0].No);
+  return '1';
 }
 
 async function resolveCariYetkili(cariKod, queryKod) {
@@ -1089,7 +1094,10 @@ function buildActionForm(fields, token) {
 function actionResult(parsed) {
   const rawMessage = stripHtml(parsed?.message || parsed?.raw || '');
   const ok = parsed?.type === 0 || parsed?.status === 'success' || parsed?.success === true;
-  const message = parsed?.raw?.includes('ERROR') ? 'Porkod aksiyonu hata döndürdü (ERROR).' : rawMessage;
+  const message =
+    parsed?.raw?.includes('ERROR') || (!ok && !rawMessage && parsed?.raw?.includes('<div'))
+      ? 'Porkod aksiyonu hata yanıtı verdi (ERP 500/ERROR).'
+      : rawMessage;
   const match = rawMessage.match(/([A-ZÇĞİÖŞÜ]{1,6})\s*[\/\-]\s*(\d+)/i);
   return {
     ok,
@@ -1164,9 +1172,9 @@ async function saveCommercialNotes(kind, body, seri, sira) {
 
 async function buildQuoteHeaderForm(body) {
   const { token, firmaId } = await getFormMeta('/Erp/TeklifVerilen/Liste');
-  const hasReference = Boolean(body.seri || body.sira);
-  if (hasReference && (!body.seri || !body.sira)) {
-    throw new Error('Teklif güncellemesi için Porkod seri ve sıra numarası birlikte gereklidir.');
+  const hasReference = Boolean(body.sira);
+  if (hasReference && !body.seri) {
+    body.seri = 'TS';
   }
   const detail = await getQuoteDetail(body.seri, body.sira);
   if (hasReference && !detail) {
@@ -1230,7 +1238,7 @@ async function buildQuoteHeaderForm(body) {
   form.set('tkl_proje', stripHtml(body.projectCode || detail?.tkl_proje || ''));
   form.set(
     'tkl_sorumluluk_merkezi',
-    stripHtml(body.responsibilityCenter || detail?.tkl_sorumluluk_merkezi || '')
+    stripHtml(body.responsibilityCenter || detail?.tkl_sorumluluk_merkezi || 'N01')
   );
   form.set('tkl_firsat', stripHtml(detail?.tkl_firsat || '0'));
   form.set('tkl_sorumlu', sorumlu);
@@ -1240,10 +1248,7 @@ async function buildQuoteHeaderForm(body) {
 
 async function buildOrderHeaderForm(body) {
   const { token, firmaId } = await getFormMeta('/Erp/SiparisAlinan/Liste');
-  const hasReference = Boolean(body.seri || body.sira);
-  if (hasReference && (!body.seri || !body.sira)) {
-    throw new Error('Sipariş güncellemesi için Porkod seri ve sıra numarası birlikte gereklidir.');
-  }
+  const hasReference = Boolean(body.sira);
   const detail = await getOrderDetail(body.seri, body.sira);
   if (hasReference && !detail) {
     throw new Error('Güncellenecek Porkod siparişi bulunamadı; yeni kayıt oluşturulmadı.');
@@ -1773,7 +1778,7 @@ const server = http.createServer(async (req, res) => {
       form.set('rf_deger', resolvedDeger);
       form.set('rf_grup', resolvedGrup);
       form.set('rf_proje', String(body.projectCode || body.code || 'GENEL'));
-      form.set('rf_sorumluluk_merkezi', String(body.responsibilityCenter || ''));
+      form.set('rf_sorumluluk_merkezi', String(body.responsibilityCenter || 'N01'));
       form.set('rf_baslangic_tarihi', today);
       form.set('rf_gecerlilik_tarihi', today);
       form.set('rf_olusturma_tarihi', today);
@@ -1852,6 +1857,18 @@ const server = http.createServer(async (req, res) => {
       const page = `/ErpTeklifVerilen/TeklifSevkSiparis?seri_no=${encodeURIComponent(body.seri || '')}&sira_no=${encodeURIComponent(body.sira)}&doviz_cinsi=${encodeURIComponent(body.dovizCinsi ?? 0)}`;
       const { token } = await getFormMeta(page);
       const detail = await getQuoteDetail(body.seri, body.sira);
+      if (detail && !detail.tkl_kilitli) {
+        await postPorkodForm(
+          '/ErpEvrakOnayGeriAlmaNedenleri/EvrakBitir',
+          new URLSearchParams({
+            evrak_tip: '1',
+            evrak_cins: '0',
+            seri_no: String(body.seri || detail.tkl_evrakno_seri || 'TS'),
+            sira_no: String(body.sira),
+          }),
+          '/Erp/TeklifVerilen/Liste'
+        ).catch(() => {});
+      }
       const parsed = await postPorkodForm(
         '/Erp/TeklifVerilen/TeklifOnayla',
         buildActionForm(

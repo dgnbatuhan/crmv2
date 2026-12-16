@@ -1,4 +1,5 @@
 import { AgentDefinition, AgentConfig, AgentResult, AgentFinding, AgentStatus } from '../agent-hub';
+import { loadAgentCrmSnapshot } from './agent-data-source';
 
 export function createSecurityAgent(): AgentDefinition {
   const config: AgentConfig = {
@@ -63,7 +64,7 @@ export function createSecurityAgent(): AgentDefinition {
 
       // 3. Check for admin role escalation risk
       try {
-        const crm = JSON.parse(localStorage.getItem('tuncmatik_crm_enterprise_v11') || '{}');
+        const crm = await loadAgentCrmSnapshot();
         const users = crm.users || [];
         const admins = users.filter((u: any) => u.roleId === 'role-admin' || (u.name && /admin/i.test(u.name)));
         if (admins.length > 3) {

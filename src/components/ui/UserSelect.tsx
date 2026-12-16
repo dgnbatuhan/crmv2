@@ -61,7 +61,7 @@ export const UserSelect: React.FC<UserSelectProps> = ({
   // Keep input synced when external value changes
   useEffect(() => {
     if (!open) {
-      setQuery(displayForValue);
+      setTimeout(() => setQuery(displayForValue), 0);
     }
   }, [displayForValue, open]);
 

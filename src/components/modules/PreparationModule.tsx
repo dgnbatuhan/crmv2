@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { useCRM } from '../../context/CRMContext';
 import { PreparationForm, PrepStatus } from '../../types/crm';
-import { calcLineTotals, formatCurrencyTRY, resolveItemRateTRY } from '../../utils/permissions';
+import { calcLineTotals, resolveItemRateTRY } from '../../utils/permissions';
 import {
   AccessDeniedBanner,
   Modal,

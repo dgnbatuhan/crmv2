@@ -1,4 +1,5 @@
 import { AgentDefinition, AgentConfig, AgentResult, AgentFinding, AgentStatus } from '../agent-hub';
+import { loadAgentCrmSnapshot } from './agent-data-source';
 
 export function createPorkodSyncAgent(): AgentDefinition {
   const config: AgentConfig = {
@@ -7,7 +8,7 @@ export function createPorkodSyncAgent(): AgentDefinition {
     description: 'ERP köprüsü, müşteri/yazma senkronu ve test DB koruması',
     intervalMs: 60000,
     enabled: true,
-    autoFix: false,
+    autoFix: true,
   };
 
   const run = async (): Promise<AgentResult> => {
@@ -38,41 +39,43 @@ export function createPorkodSyncAgent(): AgentDefinition {
         status = 'warning';
       }
 
-      // 2. Check for dirty records waiting to sync
+      // 2. Check for dirty records waiting to sync from live CRM state
       try {
-        const crm = JSON.parse(localStorage.getItem('tuncmatik_crm_enterprise_v11') || '{}');
+        const crm = await loadAgentCrmSnapshot();
         const dirtyQuotes = (crm.quotes || []).filter((q: any) => q.porkodDirty);
         const dirtyOrders = (crm.orders || []).filter((o: any) => o.porkodDirty);
-        const dirtyTotal = dirtyQuotes.length + dirtyOrders.length;
+        const dirtyOpps = (crm.opportunities || []).filter((op: any) => op.porkodDirty);
+        const dirtyTotal = dirtyQuotes.length + dirtyOrders.length + dirtyOpps.length;
         if (dirtyTotal > 0) {
           findings.push({
             id: `porkod-dirty-records-${Date.now()}`,
             agentId: 'porkod-sync',
             title: 'Porkod senkronizasyon bekleyen kayıtlar',
-            description: `${dirtyTotal} teklif/sipariş Porkod'a yazılmayı bekliyor (porkodDirty=true).`,
+            description: `${dirtyTotal} fırsat/teklif/sipariş Porkod'a yazılmayı bekliyor (porkodDirty=true).`,
             severity: dirtyTotal > 10 ? 'warning' : 'info',
+            autoFixable: true,
+            fixed: false,
+            detectedAt: new Date().toISOString(),
+          });
+          if (status === 'healthy') status = 'warning';
+        }
+      } catch {}
+
+      // 3. Only warn about missing cookie if Porkod bridge is actually disconnected
+      if (!porkodConnected) {
+        const cookie = typeof localStorage !== 'undefined' ? localStorage.getItem('porkod_cookie') || '' : '';
+        if (!cookie) {
+          findings.push({
+            id: `porkod-no-cookie-${Date.now()}`,
+            agentId: 'porkod-sync',
+            title: 'Porkod session cookie eksik',
+            description: 'Porkod ERP köprüsü bağlı değil ve yerel session cookie tanımlanmamış.',
+            severity: 'info',
             autoFixable: false,
             fixed: false,
             detectedAt: new Date().toISOString(),
           });
-          if (status === 'healthy') status = 'healthy';
         }
-      } catch {}
-
-      // 3. Check write protection (TEST DB only)
-      // We can't directly test this without a cookie, but we can check config
-      const cookie = localStorage.getItem('porkod_cookie') || '';
-      if (!cookie) {
-        findings.push({
-          id: `porkod-no-cookie-${Date.now()}`,
-          agentId: 'porkod-sync',
-          title: 'Porkod session cookie eksik',
-          description: 'Porkod ERPye yazma islemi icin session cookie tanimlanmamiss.',
-          severity: 'info',
-          autoFixable: false,
-          fixed: false,
-          detectedAt: new Date().toISOString(),
-        });
       }
 
       return {

@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { AccessDeniedBanner, PageHeader } from '../ui/CorporateUI';
 import { useCRM } from '../../context/CRMContext';
 
-type CalendarEvent = { date: string; label: string; type: string; owner: string; module: string; departmentId?: string };
+interface CalendarEvent { date: string; label: string; type: string; owner: string; module: string; departmentId?: string };
 
 export const CalendarModule: React.FC = () => {
   const { state, activeUser, hasModulePerm, fieldAccess, canViewDept } = useCRM();
