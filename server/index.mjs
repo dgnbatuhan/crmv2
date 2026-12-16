@@ -744,11 +744,22 @@ function mapStartups(rows, customersMap) {
   });
 }
 
-const ALLOWED_ORIGIN_RX = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i;
+const ALLOWED_ORIGIN_RX =
+  /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}|[a-z0-9.-]+\.local)(:\d+)?$/i;
+const EXTRA_ALLOWED_ORIGINS = new Set(
+  String(process.env.PORKOD_ALLOWED_ORIGINS || process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+);
+function isAllowedOrigin(origin) {
+  if (!origin) return true;
+  return ALLOWED_ORIGIN_RX.test(origin) || EXTRA_ALLOWED_ORIGINS.has(origin);
+}
 
 function corsHeaders(req) {
   const origin = req?.headers?.origin;
-  if (origin && ALLOWED_ORIGIN_RX.test(origin)) {
+  if (origin && isAllowedOrigin(origin)) {
     return {
       'Access-Control-Allow-Origin': origin,
       Vary: 'Origin',
@@ -1328,7 +1339,7 @@ const server = http.createServer(async (req, res) => {
   res.__req = req;
   currentRequest = req;
   const origin = req.headers.origin;
-  if (origin && !ALLOWED_ORIGIN_RX.test(origin)) {
+  if (origin && !isAllowedOrigin(origin)) {
     res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify({ ok: false, error: 'ORIGIN_NOT_ALLOWED' }));
     return;

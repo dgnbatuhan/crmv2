@@ -782,7 +782,13 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const failedOrders = syncedOrders.filter((o) => o.porkodDirty);
 
       const res = await fetch('/api/porkod/sync', { method: 'POST' });
-      const json = await res.json();
+      const rawText = await res.text();
+      let json: Record<string, any> = {};
+      try {
+        json = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        json = { ok: false, error: rawText || `HTTP ${res.status} boş/geçersiz yanıt` };
+      }
       if (!res.ok || !json.ok) {
         const errMsg = json.error || `HTTP ${res.status}`;
         setMikroLiveConnected(false);
@@ -889,7 +895,13 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ entity, filters, limit, offset }),
       });
-      const json = await res.json();
+      const rawText = await res.text();
+      let json: Record<string, any> = {};
+      try {
+        json = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        json = { ok: false, error: rawText || `HTTP ${res.status} boş/geçersiz yanıt` };
+      }
       if (!res.ok || !json.ok) {
         return {
           ok: false,
@@ -1081,7 +1093,13 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const res = await fetch(
           `/api/porkod/${kind}/lines?seri=${encodeURIComponent(record.porkodSeri || '')}&sira=${encodeURIComponent(record.porkodSira)}`
         );
-        const json = await res.json();
+        const rawText = await res.text();
+      let json: Record<string, any> = {};
+      try {
+        json = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        json = { ok: false, error: rawText || `HTTP ${res.status} boş/geçersiz yanıt` };
+      }
         if (!res.ok || !json.ok || !Array.isArray(json.satirLines)) {
           return {
             items,
@@ -1135,7 +1153,13 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             ...(kind === 'order' ? { orderTypeCode } : {}),
           }),
         });
-        const json = await res.json();
+        const rawText = await res.text();
+      let json: Record<string, any> = {};
+      try {
+        json = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        json = { ok: false, error: rawText || `HTTP ${res.status} boş/geçersiz yanıt` };
+      }
         if (!res.ok || !json.ok) {
           return {
             items,
@@ -1208,7 +1232,13 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
         });
-        const json = await res.json();
+        const rawText = await res.text();
+      let json: Record<string, any> = {};
+      try {
+        json = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        json = { ok: false, error: rawText || `HTTP ${res.status} boş/geçersiz yanıt` };
+      }
         if (!res.ok || !json.ok) {
           ok = false;
           messages.push(json.porkodResponse?.message || json.error || 'Satır kaydedilemedi.');
@@ -1285,7 +1315,13 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           customerTrackingNo: quote.customerTrackingNo,
         }),
       });
-      const json = await res.json();
+      const rawText = await res.text();
+      let json: Record<string, any> = {};
+      try {
+        json = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        json = { ok: false, error: rawText || `HTTP ${res.status} boş/geçersiz yanıt` };
+      }
       if (!res.ok || !json.ok) {
         if (String(json.error || '').includes('NO_COOKIE') || String(json.error || '').includes('SESSION_EXPIRED')) {
           setMikroLiveConnected(false);
@@ -1385,7 +1421,13 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           notes: order.notes,
         }),
       });
-      const json = await res.json();
+      const rawText = await res.text();
+      let json: Record<string, any> = {};
+      try {
+        json = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        json = { ok: false, error: rawText || `HTTP ${res.status} boş/geçersiz yanıt` };
+      }
       if (!res.ok || !json.ok) {
         if (String(json.error || '').includes('NO_COOKIE') || String(json.error || '').includes('SESSION_EXPIRED')) {
           setMikroLiveConnected(false);
@@ -1428,7 +1470,13 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const json = await res.json();
+      const rawText = await res.text();
+      let json: Record<string, any> = {};
+      try {
+        json = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        json = { ok: false, error: rawText || `HTTP ${res.status} boş/geçersiz yanıt` };
+      }
       const ok = res.ok && json.ok !== false;
       const message =
         (typeof json.message === 'string' && json.message) ||
@@ -1879,7 +1927,13 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     getPorkodDocumentOptions: async (document) => {
       try {
         const res = await fetch(`/api/porkod/options?document=${document}`);
-        const json = await res.json();
+        const rawText = await res.text();
+      let json: Record<string, any> = {};
+      try {
+        json = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        json = { ok: false, error: rawText || `HTTP ${res.status} boş/geçersiz yanıt` };
+      }
         if (!res.ok || !json.ok) {
           return {
             ok: false,
@@ -1932,7 +1986,13 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ cookie }),
         });
-        const json = await res.json();
+        const rawText = await res.text();
+      let json: Record<string, any> = {};
+      try {
+        json = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        json = { ok: false, error: rawText || `HTTP ${res.status} boş/geçersiz yanıt` };
+      }
         if (!res.ok || !json.ok) {
           return { ok: false, message: json.error || 'Cookie güncellenemedi' };
         }

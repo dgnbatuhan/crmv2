@@ -29,7 +29,23 @@ const app = express();
 const PORT = Number(process.env.CRM_API_PORT || process.env.PORT) || 4001;
 
 app.use(helmet());
-app.use(cors({ origin: ['http://localhost:5173', 'http://127.0.0.1:5173'], credentials: true }));
+const LOCAL_ORIGIN_RX =
+  /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}|[a-z0-9.-]+\.local)(:\d+)?$/i;
+const EXTRA_ORIGINS = new Set(
+  String(process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+);
+app.use(
+  cors({
+    origin: (origin, cb) => {
+      if (!origin || LOCAL_ORIGIN_RX.test(origin) || EXTRA_ORIGINS.has(origin)) return cb(null, true);
+      return cb(new Error('ORIGIN_NOT_ALLOWED'));
+    },
+    credentials: true,
+  })
+);
 app.use(morgan('dev'));
 app.use(express.json({ limit: '2mb' }));
 
