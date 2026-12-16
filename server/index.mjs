@@ -491,27 +491,39 @@ async function mapOrdersWithRealLines(rows, customersMap, productsMap) {
       const warehouse = PORKOD_CODE_TO_WAREHOUSE[depoCode] || (depoCode && depoCode !== '0' ? depoCode : '');
       const paymentPlanDays = parseNumber(detail?.sip_odeme_plani) || 0;
       const deliveryType = stripHtml(detail?.sip_teslim_turu || '');
+      const matchOrCreateAddress = (adresNo, adresText, defaultLabel = 'Sevk Adresi') => {
+        let addrId = cust.addresses?.[0]?.id || '';
+        if (adresNo || adresText) {
+          const matchedAddr = cust.addresses?.find(
+            (a) => a.id.endsWith(`-${adresNo}`) || (adresText && a.fullAddress === adresText)
+          );
+          if (matchedAddr) {
+            addrId = matchedAddr.id;
+          } else if (adresText) {
+            const newAddrId = `pk-addr-${cust.code}-${adresNo || '1'}`;
+            cust.addresses = [
+              ...(cust.addresses || []),
+              { id: newAddrId, label: `${defaultLabel} #${adresNo || '1'}`, city: '', district: '', fullAddress: adresText, contactName: '', contactPhone: '' },
+            ];
+            addrId = newAddrId;
+          }
+        }
+        return addrId;
+      };
       const adresNo = stripHtml(detail?.sip_cari_sevk_adres || detail?.sip_adres_no || '');
       const adresText = stripHtml(detail?.sip_cari_sevk_adres_adi || '');
-      let shippingAddressId = cust.addresses?.[0]?.id || '';
-      if (adresNo || adresText) {
-        const matchedAddr = cust.addresses?.find(
-          (a) => a.id.endsWith(`-${adresNo}`) || (adresText && a.fullAddress === adresText)
-        );
-        if (matchedAddr) {
-          shippingAddressId = matchedAddr.id;
-        } else if (adresText) {
-          const newAddrId = `pk-addr-${cust.code}-${adresNo || '1'}`;
-          cust.addresses = [
-            ...(cust.addresses || []),
-            { id: newAddrId, label: `Sevk Adresi #${adresNo || '1'}`, city: '', district: '', fullAddress: adresText, contactName: '', contactPhone: '' },
-          ];
-          shippingAddressId = newAddrId;
-        }
-      }
-      const salesRepCode = stripHtml(detail?.sip_plasiyer_kodu || r['Sorumlu Kodu']);
+      const shippingAddressId = matchOrCreateAddress(adresNo, adresText, 'Sevk Adresi');
+      const billingAdresNo = stripHtml(detail?.sip_cari_fatura_adres || '');
+      const billingAddressText = stripHtml(detail?.sip_cari_fatura_adres_adi || '');
+      const billingAddressId = billingAdresNo || billingAddressText ? matchOrCreateAddress(billingAdresNo, billingAddressText, 'Fatura Adresi') : shippingAddressId;
+      const contactCode = stripHtml(detail?.sip_cari_yetkili || '');
+      const contactName = stripHtml(detail?.sip_cari_yetkili_adi || '');
+      const salesRepCode = stripHtml(detail?.sip_sorumlu || detail?.sip_plasiyer_kodu || r['Sorumlu Kodu']);
+      const salesRepName = stripHtml(detail?.sip_sorumlu_adi || r['Sorumlu Adı'] || '');
       const responsibilityCenter = stripHtml(detail?.sip_sorumluluk_merkezi || r['Sorumluluk Merkezi Adı']);
       const notes = stripHtml(detail?.sip_aciklama || detail?.aciklama || '');
+      const orderCurrency = Number(detail?.sip_doviz_cinsi ?? r['_sip_doviz_cinsi']) === 1 ? 'USD' : Number(detail?.sip_doviz_cinsi ?? r['_sip_doviz_cinsi']) === 2 ? 'EUR' : 'TRY';
+      const orderExchangeRate = parseNumber(detail?.sip_doviz_kuru) || (orderCurrency === 'TRY' ? 1 : 0);
 
       return {
         id: `pk-ord-${r['_id'] || idx}`,
@@ -527,14 +539,28 @@ async function mapOrdersWithRealLines(rows, customersMap, productsMap) {
             ? 'Konsinye'
             : 'Normal',
         warehouse,
+        currency: orderCurrency,
+        exchangeRate: orderExchangeRate,
         deliveryType,
         paymentPlanDays,
         customerId: cust.id,
         shippingAddressId,
+        billingAddressId,
+        billingAddressText,
+        contactCode,
+        contactName,
         ownerDepartmentId: 'dept-sales',
         salesRepCode,
+        salesRepName,
         responsibilityCenter,
-        projectCode: stripHtml(r['Proje Kodu']) || stripHtml(r['Proje Adı']) || '',
+        projectCode: stripHtml(detail?.sip_proje || r['Proje Kodu'] || r['Proje Adı'] || ''),
+        documentNo: stripHtml(detail?.sip_belge_no || r['Belge No'] || ''),
+        documentDate: detail?.sip_belge_tarihi ? parseDateAny(detail.sip_belge_tarihi) : parseDateAny(r['Tarih']),
+        exportCode: stripHtml(detail?.sip_exim_kodu || ''),
+        exportDeliveryType: stripHtml(detail?.sip_teslim_turu_ihracat || ''),
+        orderSource: stripHtml(detail?.sip_evrak_kaynak || ''),
+        orderSourceDocNo: stripHtml(detail?.sip_evrak_kaynak_belge_no || ''),
+        orderGroupNo: stripHtml(detail?.sip_verilen_grup_no || ''),
         orderDate: parseDateAny(r['Tarih']),
         deliveryDate: parseDateAny(r['Teslim Tarihi']),
         status,
@@ -597,25 +623,35 @@ async function mapQuotesWithRealLines(rows, customersMap, productsMap) {
 
       const paymentPlanDays = parseNumber(detail?.tkl_odeme_plani) || 0;
       const deliveryType = stripHtml(detail?.tkl_teslim_turu || '');
+      const matchOrCreateAddress = (adresNo, adresText, defaultLabel = 'Sevk Adresi') => {
+        let addrId = cust.addresses?.[0]?.id || '';
+        if (adresNo || adresText) {
+          const matchedAddr = cust.addresses?.find(
+            (a) => a.id.endsWith(`-${adresNo}`) || (adresText && a.fullAddress === adresText)
+          );
+          if (matchedAddr) {
+            addrId = matchedAddr.id;
+          } else if (adresText) {
+            const newAddrId = `pk-addr-${cust.code}-${adresNo || '1'}`;
+            cust.addresses = [
+              ...(cust.addresses || []),
+              { id: newAddrId, label: `${defaultLabel} #${adresNo || '1'}`, city: '', district: '', fullAddress: adresText, contactName: '', contactPhone: '' },
+            ];
+            addrId = newAddrId;
+          }
+        }
+        return addrId;
+      };
       const adresNo = stripHtml(detail?.tkl_cari_sevk_adres || detail?.tkl_adres_no || '');
       const adresText = stripHtml(detail?.tkl_cari_sevk_adres_adi || '');
-      let shippingAddressId = cust.addresses?.[0]?.id || '';
-      if (adresNo || adresText) {
-        const matchedAddr = cust.addresses?.find(
-          (a) => a.id.endsWith(`-${adresNo}`) || (adresText && a.fullAddress === adresText)
-        );
-        if (matchedAddr) {
-          shippingAddressId = matchedAddr.id;
-        } else if (adresText) {
-          const newAddrId = `pk-addr-${cust.code}-${adresNo || '1'}`;
-          cust.addresses = [
-            ...(cust.addresses || []),
-            { id: newAddrId, label: `Sevk Adresi #${adresNo || '1'}`, city: '', district: '', fullAddress: adresText, contactName: '', contactPhone: '' },
-          ];
-          shippingAddressId = newAddrId;
-        }
-      }
-      const salesRepCode = stripHtml(detail?.tkl_plasiyer_kodu || r['Sorumlu Kodu']);
+      const shippingAddressId = matchOrCreateAddress(adresNo, adresText, 'Sevk Adresi');
+      const billingAdresNo = stripHtml(detail?.tkl_cari_fatura_adres || '');
+      const billingAddressText = stripHtml(detail?.tkl_cari_fatura_adres_adi || '');
+      const billingAddressId = billingAdresNo || billingAddressText ? matchOrCreateAddress(billingAdresNo, billingAddressText, 'Fatura Adresi') : shippingAddressId;
+      const contactCode = stripHtml(detail?.tkl_cari_yetkili || '');
+      const contactName = stripHtml(detail?.tkl_cari_yetkili_adi || '');
+      const salesRepCode = stripHtml(detail?.tkl_sorumlu || detail?.tkl_plasiyer_kodu || r['Sorumlu Kodu']);
+      const salesRepName = stripHtml(detail?.tkl_sorumlu_adi || r['Sorumlu Adı'] || '');
       const responsibilityCenter = stripHtml(detail?.tkl_sorumluluk_merkezi || r['Sorumluluk Merkezi Adı']);
       const notes = stripHtml(detail?.tkl_aciklama || detail?.aciklama || '');
       const exchangeRate =
@@ -631,10 +667,21 @@ async function mapQuotesWithRealLines(rows, customersMap, productsMap) {
         revisionNo: 1,
         customerId: cust.id,
         shippingAddressId,
+        billingAddressId,
+        billingAddressText,
+        contactCode,
+        contactName,
         ownerDepartmentId: 'dept-sales',
         salesRepCode,
+        salesRepName,
         responsibilityCenter,
-        projectCode: stripHtml(r['Proje Kodu']) || stripHtml(r['Proje Adı']) || '',
+        projectCode: stripHtml(detail?.tkl_proje || r['Proje Kodu'] || r['Proje Adı'] || ''),
+        opportunityRef: stripHtml(detail?.tkl_firsat || ''),
+        documentNo: stripHtml(detail?.tkl_belge_no || r['Belge No'] || ''),
+        documentDate: detail?.tkl_belge_tarihi ? parseDateAny(detail.tkl_belge_tarihi) : parseDateAny(r['Tarih']),
+        startDate: detail?.tkl_baslangic_tarihi ? parseDateAny(detail.tkl_baslangic_tarihi) : parseDateAny(r['Tarih']),
+        closingReason: stripHtml(detail?.tkl_kapatma_nedeni || ''),
+        porkodLocked: Boolean(detail?.tkl_kilitli),
         currency: Number(r['_tkl_doviz_cinsi']) === 1 ? 'USD' : Number(r['_tkl_doviz_cinsi']) === 2 ? 'EUR' : 'TRY',
         exchangeRate,
         deliveryType,
@@ -1196,7 +1243,13 @@ async function buildQuoteHeaderForm(body) {
   const addressNo =
     stripHtml(body.addressNo || '') ||
     (await resolveAddressNo(customerCode, body.addressText || detail?.tkl_cari_sevk_adres_adi));
+  const billingAddressNo =
+    stripHtml(body.billingAddressNo || '') ||
+    (body.billingAddressText
+      ? await resolveAddressNo(customerCode, body.billingAddressText).catch(() => addressNo)
+      : addressNo);
   const yetkili =
+    stripHtml(body.contactCode || '') ||
     detail?.tkl_cari_yetkili ||
     (await resolveCariYetkili(customerCode, 'ERP_TEKLIF_A_VERILEN_TEKLIF_CARI_YETKILI_ARA'));
   const sorumlu = await resolveSorumlu(
@@ -1229,10 +1282,10 @@ async function buildQuoteHeaderForm(body) {
   form.set('tkl_proje_guncelle', '');
   form.set('tkl_evrakno_seri', stripHtml(detail?.tkl_evrakno_seri || body.seri || 'TS'));
   form.set('tkl_evrakno_sira', String(detail?.tkl_evrakno_sira ?? 0));
-  form.set('tkl_belge_no', stripHtml(body.quoteNo || detail?.tkl_belge_no || '').slice(0, 50));
+  form.set('tkl_belge_no', stripHtml(body.documentNo || body.quoteNo || detail?.tkl_belge_no || '').slice(0, 50));
   form.set('tkl_cari', customerCode);
   form.set('tkl_cari_sevk_adres', addressNo);
-  form.set('tkl_cari_fatura_adres', stripHtml(body.addressNo || addressNo));
+  form.set('tkl_cari_fatura_adres', billingAddressNo);
   form.set('tkl_cari_yetkili', yetkili);
   form.set(
     'tkl_doviz_cinsi',
@@ -1240,9 +1293,9 @@ async function buildQuoteHeaderForm(body) {
   );
   form.set('tkl_doviz_kuru', formatNumberTR(body.exchangeRate || detail?.tkl_doviz_kuru || 1));
   const bugun = formatDateTR(new Date().toISOString());
-  form.set('tkl_belge_tarihi', formatDateTR(body.issueDate || detail?.tkl_belge_tarihi || bugun));
+  form.set('tkl_belge_tarihi', formatDateTR(body.documentDate || body.issueDate || detail?.tkl_belge_tarihi || bugun));
   form.set('tkl_evrak_tarihi', formatDateTR(body.issueDate || detail?.tkl_evrak_tarihi || bugun));
-  form.set('tkl_baslangic_tarihi', formatDateTR(body.issueDate || detail?.tkl_baslangic_tarihi || bugun));
+  form.set('tkl_baslangic_tarihi', formatDateTR(body.startDate || body.issueDate || detail?.tkl_baslangic_tarihi || bugun));
   form.set('tkl_gecerlilik_tarihi', formatDateTR(body.validUntil || detail?.tkl_gecerlilik_tarihi || bugun));
   form.set('tkl_teslim_turu', deliveryCode);
   form.set('tkl_odeme_plani', String(body.paymentPlanDays ?? detail?.tkl_odeme_plani ?? 0));
@@ -1251,7 +1304,7 @@ async function buildQuoteHeaderForm(body) {
     'tkl_sorumluluk_merkezi',
     stripHtml(body.responsibilityCenter || detail?.tkl_sorumluluk_merkezi || 'N01')
   );
-  form.set('tkl_firsat', stripHtml(detail?.tkl_firsat || '0'));
+  form.set('tkl_firsat', stripHtml(body.opportunityRef || detail?.tkl_firsat || '0'));
   form.set('tkl_sorumlu', sorumlu);
   form.set('tkl_kapatma_nedeni', kapatma);
   return form;
@@ -1269,7 +1322,13 @@ async function buildOrderHeaderForm(body) {
   const addressNo =
     stripHtml(body.addressNo || '') ||
     (await resolveAddressNo(customerCode, body.addressText || detail?.sip_cari_sevk_adres_adi));
+  const billingAddressNo =
+    stripHtml(body.billingAddressNo || '') ||
+    (body.billingAddressText
+      ? await resolveAddressNo(customerCode, body.billingAddressText).catch(() => addressNo)
+      : addressNo);
   const yetkili =
+    stripHtml(body.contactCode || '') ||
     detail?.sip_cari_yetkili ||
     (await resolveCariYetkili(customerCode, 'ERP_SIPARIS_A_ALINAN_SIPARIS_CARI_YETKILI_ARA')) ||
     (await resolveCariYetkili(customerCode, 'ERP_TEKLIF_A_VERILEN_TEKLIF_CARI_YETKILI_ARA'));
@@ -1304,11 +1363,11 @@ async function buildOrderHeaderForm(body) {
   form.set('sip_evrakno_seri', stripHtml(detail?.sip_evrakno_seri || body.seri || ''));
   form.set('sip_evrakno_sira', String(detail?.sip_evrakno_sira ?? 0));
   form.set('sip_cins', orderTypeToCode(body.orderType || detail?.sip_cins));
-  form.set('sip_belge_no', stripHtml(body.orderNo || detail?.sip_belge_no || '').slice(0, 50));
-  form.set('sip_exim_kodu', stripHtml(detail?.sip_exim_kodu || ''));
+  form.set('sip_belge_no', stripHtml(body.documentNo || body.orderNo || detail?.sip_belge_no || '').slice(0, 50));
+  form.set('sip_exim_kodu', stripHtml(body.exportCode || detail?.sip_exim_kodu || ''));
   form.set('sip_cari', customerCode);
   form.set('sip_cari_sevk_adres', addressNo);
-  form.set('sip_cari_fatura_adres', stripHtml(body.addressNo || addressNo));
+  form.set('sip_cari_fatura_adres', billingAddressNo);
   form.set('sip_cari_yetkili', yetkili);
   form.set(
     'sip_doviz_cinsi',
@@ -1316,11 +1375,14 @@ async function buildOrderHeaderForm(body) {
   );
   form.set('sip_doviz_kuru', formatNumberTR(body.exchangeRate || detail?.sip_doviz_kuru || 1));
   const bugun = formatDateTR(new Date().toISOString());
-  form.set('sip_belge_tarihi', formatDateTR(body.orderDate || detail?.sip_belge_tarihi || bugun));
+  form.set('sip_belge_tarihi', formatDateTR(body.documentDate || body.orderDate || detail?.sip_belge_tarihi || bugun));
   form.set('sip_tarihi', formatDateTR(body.orderDate || detail?.sip_tarihi || bugun));
   form.set('sip_teslim_tarihi', formatDateTR(body.deliveryDate || detail?.sip_teslim_tarihi || bugun));
-  form.set('sip_teslim_turu_ihracat', stripHtml(detail?.sip_teslim_turu_ihracat || ''));
+  form.set('sip_teslim_turu_ihracat', stripHtml(body.exportDeliveryType || detail?.sip_teslim_turu_ihracat || ''));
   form.set('sip_teslim_turu', deliveryCode);
+  if (body.orderSource) form.set('sip_evrak_kaynak', stripHtml(body.orderSource));
+  if (body.orderSourceDocNo) form.set('sip_evrak_kaynak_belge_no', stripHtml(body.orderSourceDocNo));
+  if (body.orderGroupNo) form.set('sip_verilen_grup_no', stripHtml(body.orderGroupNo));
   form.set('sip_odeme_plani', String(body.paymentPlanDays ?? detail?.sip_odeme_plani ?? 0));
   form.set(
     'sip_depo',

@@ -1096,6 +1096,120 @@ export const OrdersModule: React.FC<{
               </div>
             </div>
 
+            {/* Porkod / ERP Ek Sipariş Alanları */}
+            <div className="bg-slate-50 border border-slate-200 rounded-md p-3">
+              <div className="text-[11px] font-semibold text-slate-700 uppercase tracking-wider mb-2">
+                Porkod / ERP Sipariş Detay Alanları
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-5 gap-3 text-xs">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Belge No</label>
+                  <input
+                    type="text"
+                    disabled={!perm.edit}
+                    value={selected.documentNo ?? ''}
+                    onChange={(e) => void applyOrderUpdate({ ...selected, documentNo: e.target.value })}
+                    placeholder="Belge no"
+                    className="w-full border border-slate-300 rounded px-2 py-1.5 bg-white disabled:bg-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Belge Tarihi</label>
+                  <input
+                    type="date"
+                    disabled={!perm.edit}
+                    value={(selected.documentDate || selected.orderDate || '').slice(0, 10)}
+                    onChange={(e) => void applyOrderUpdate({ ...selected, documentDate: e.target.value })}
+                    className="w-full border border-slate-300 rounded px-2 py-1.5 bg-white disabled:bg-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Cari Hesap Yetkilisi</label>
+                  <input
+                    type="text"
+                    disabled={!perm.edit}
+                    value={selected.contactName || selected.contactCode || ''}
+                    onChange={(e) => void applyOrderUpdate({ ...selected, contactName: e.target.value })}
+                    placeholder="Yetkili adı / kodu"
+                    className="w-full border border-slate-300 rounded px-2 py-1.5 bg-white disabled:bg-slate-100"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Cari Hesap Fatura Adresi</label>
+                  <input
+                    type="text"
+                    disabled={!perm.edit}
+                    value={
+                      selected.billingAddressText ||
+                      state.customers
+                        .find((c) => c.id === selected.customerId)
+                        ?.addresses.find((a) => a.id === (selected.billingAddressId || selected.shippingAddressId))
+                        ?.fullAddress ||
+                      ''
+                    }
+                    onChange={(e) => void applyOrderUpdate({ ...selected, billingAddressText: e.target.value })}
+                    placeholder="Fatura adresi"
+                    className="w-full border border-slate-300 rounded px-2 py-1.5 bg-white disabled:bg-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Sipariş Kaynağı</label>
+                  <input
+                    type="text"
+                    disabled={!perm.edit}
+                    value={selected.orderSource ?? ''}
+                    onChange={(e) => void applyOrderUpdate({ ...selected, orderSource: e.target.value })}
+                    placeholder="Kaynak"
+                    className="w-full border border-slate-300 rounded px-2 py-1.5 bg-white disabled:bg-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Kaynak Belge No</label>
+                  <input
+                    type="text"
+                    disabled={!perm.edit}
+                    value={selected.orderSourceDocNo ?? ''}
+                    onChange={(e) => void applyOrderUpdate({ ...selected, orderSourceDocNo: e.target.value })}
+                    placeholder="Kaynak belge no"
+                    className="w-full border border-slate-300 rounded px-2 py-1.5 bg-white disabled:bg-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Sipariş Grubu</label>
+                  <input
+                    type="text"
+                    disabled={!perm.edit}
+                    value={selected.orderGroupNo ?? ''}
+                    onChange={(e) => void applyOrderUpdate({ ...selected, orderGroupNo: e.target.value })}
+                    placeholder="Grup no"
+                    className="w-full border border-slate-300 rounded px-2 py-1.5 bg-white disabled:bg-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">İHT.İHRC Kodu</label>
+                  <input
+                    type="text"
+                    disabled={!perm.edit}
+                    value={selected.exportCode ?? ''}
+                    onChange={(e) => void applyOrderUpdate({ ...selected, exportCode: e.target.value })}
+                    placeholder="Exim kodu"
+                    className="w-full border border-slate-300 rounded px-2 py-1.5 bg-white disabled:bg-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">İhracat Teslim Türü</label>
+                  <input
+                    type="text"
+                    disabled={!perm.edit}
+                    value={selected.exportDeliveryType ?? ''}
+                    onChange={(e) => void applyOrderUpdate({ ...selected, exportDeliveryType: e.target.value })}
+                    placeholder="İhracat teslim türü"
+                    className="w-full border border-slate-300 rounded px-2 py-1.5 bg-white disabled:bg-slate-100"
+                  />
+                </div>
+              </div>
+            </div>
+
             <div className="border border-slate-200 rounded-md overflow-hidden">
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 border-b border-slate-200 text-[11px] text-slate-500">

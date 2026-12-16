@@ -1590,6 +1590,97 @@ export const QuotesModule: React.FC<{ onNavigateOrders?: () => void }> = ({
                     </div>
                   </div>
 
+                  {/* Porkod / ERP Ek Teklif Alanları */}
+                  <div className="bg-slate-50 border border-slate-200 rounded-md p-3">
+                    <div className="text-[11px] font-semibold text-slate-700 uppercase tracking-wider mb-2">
+                      Porkod / ERP Teklif Detay Alanları
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-4 gap-3 text-xs">
+                      <div>
+                        <label className="block font-medium text-slate-600 mb-1">Belge No</label>
+                        <input
+                          type="text"
+                          disabled={!perm.edit}
+                          value={selected.documentNo ?? ''}
+                          onChange={(e) => patchSelected({ documentNo: e.target.value })}
+                          placeholder="Örn: TS-54"
+                          className="w-full border border-slate-300 rounded px-2.5 py-1.5 bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-medium text-slate-600 mb-1">Belge Tarihi</label>
+                        <input
+                          type="date"
+                          disabled={!perm.edit}
+                          value={(selected.documentDate || selected.issueDate || '').slice(0, 10)}
+                          onChange={(e) => patchSelected({ documentDate: e.target.value })}
+                          className="w-full border border-slate-300 rounded px-2.5 py-1.5 bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-medium text-slate-600 mb-1">Başlangıç Tarihi</label>
+                        <input
+                          type="date"
+                          disabled={!perm.edit}
+                          value={(selected.startDate || selected.issueDate || '').slice(0, 10)}
+                          onChange={(e) => patchSelected({ startDate: e.target.value })}
+                          className="w-full border border-slate-300 rounded px-2.5 py-1.5 bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-medium text-slate-600 mb-1">Fırsat Kodu</label>
+                        <input
+                          type="text"
+                          disabled={!perm.edit}
+                          value={selected.opportunityRef ?? ''}
+                          onChange={(e) => patchSelected({ opportunityRef: e.target.value })}
+                          placeholder="Bağlı fırsat kodu"
+                          className="w-full border border-slate-300 rounded px-2.5 py-1.5 bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-medium text-slate-600 mb-1">Cari Hesap Yetkilisi</label>
+                        <input
+                          type="text"
+                          disabled={!perm.edit}
+                          value={selected.contactName || selected.contactCode || ''}
+                          onChange={(e) => patchSelected({ contactName: e.target.value })}
+                          placeholder="Yetkili adı / kodu"
+                          className="w-full border border-slate-300 rounded px-2.5 py-1.5 bg-white"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="block font-medium text-slate-600 mb-1">Cari Hesap Fatura Adresi</label>
+                        <input
+                          type="text"
+                          disabled={!perm.edit}
+                          value={
+                            selected.billingAddressText ||
+                            state.customers
+                              .find((c) => c.id === selected.customerId)
+                              ?.addresses.find((a) => a.id === (selected.billingAddressId || selected.shippingAddressId))
+                              ?.fullAddress ||
+                            ''
+                          }
+                          onChange={(e) => patchSelected({ billingAddressText: e.target.value })}
+                          placeholder="Fatura adresi"
+                          className="w-full border border-slate-300 rounded px-2.5 py-1.5 bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-medium text-slate-600 mb-1">Kapatma Nedeni</label>
+                        <input
+                          type="text"
+                          disabled={!perm.edit}
+                          value={selected.closingReason ?? ''}
+                          onChange={(e) => patchSelected({ closingReason: e.target.value })}
+                          placeholder="İptal / kapatma kodu"
+                          className="w-full border border-slate-300 rounded px-2.5 py-1.5 bg-white"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
                   <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                     <div>
                       <label className="block font-medium text-slate-600 mb-1">
