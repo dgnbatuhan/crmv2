@@ -9,7 +9,7 @@ import { runSeed } from '../db/seed.js';
 const router = Router();
 const agentStates = {};
 
-function runBackendAutoFixes(agentId = 'all') {
+async function runBackendAutoFixes(agentId = 'all') {
   const actions = [];
 
   const tx = db.transaction(() => {
@@ -61,10 +61,54 @@ function runBackendAutoFixes(agentId = 'all') {
 
   tx();
 
-  // 5. Re-apply idempotent RBAC role permissions if requested
+  // 5. Re-apply idempotent RBAC role permissions & restrict non-admin costMargin editing
   if (agentId === 'all' || agentId === 'rbac') {
-    runSeed(db).catch(() => {});
+    await runSeed(db).catch(() => {});
+    const roles = db.prepare('SELECT id, name, fieldPermissions FROM roles').all();
+    for (const r of roles) {
+      if (r.id === 'role-admin' || /admin|yöneti/i.test(r.name || '')) continue;
+      let fp = {};
+      try {
+        fp = JSON.parse(r.fieldPermissions || '{}');
+      } catch {
+        fp = {};
+      }
+      if (fp.costMargin === 'edit') {
+        fp.costMargin = 'read';
+        db.prepare('UPDATE roles SET fieldPermissions = ? WHERE id = ?').run(JSON.stringify(fp), r.id);
+        actions.push(`${r.name} için hassas costMargin alanı salt-okunur yapıldı`);
+      }
+    }
     actions.push('RBAC rol ve alan yetkileri doğrulandı');
+  }
+
+  // 5b. Ensure every customer has at least 1 default shipping address
+  if (agentId === 'all' || agentId === 'user-simulation' || agentId === 'data-integrity') {
+    const missingAddrCusts = db
+      .prepare(
+        `SELECT c.id, c.code, c.billingAddress, c.phone
+         FROM customers c
+         WHERE NOT EXISTS (SELECT 1 FROM shipping_addresses sa WHERE sa.customerId = c.id)`
+      )
+      .all();
+    if (missingAddrCusts.length > 0) {
+      const insAddr = db.prepare(
+        `INSERT OR IGNORE INTO shipping_addresses (id, customerId, label, city, district, fullAddress, contactName, contactPhone)
+         VALUES (?, ?, 'Merkez Adres', '', '', ?, '', ?)`
+      );
+      const txAddr = db.transaction((rows) => {
+        for (const c of rows) {
+          insAddr.run(
+            `addr-auto-${c.id}`,
+            c.id,
+            (c.billingAddress && c.billingAddress.trim()) || 'Merkez / Sevk Adresi (Porkod)',
+            c.phone || ''
+          );
+        }
+      });
+      txAddr(missingAddrCusts);
+      actions.push(`${missingAddrCusts.length} müşteri için eksik varsayılan sevk adresi tamamlandı`);
+    }
   }
 
   // 6. SQLite WAL checkpoint & rolling backup
@@ -125,18 +169,18 @@ router.post('/:id/toggle', authenticateToken, (req, res) => {
   res.json({ ok: true, data: state });
 });
 
-router.post('/:id/fix', authenticateToken, requirePermission('settings', 'edit'), (req, res) => {
+router.post('/:id/fix', authenticateToken, requirePermission('settings', 'edit'), async (req, res) => {
   try {
-    const actions = runBackendAutoFixes(req.params.id);
+    const actions = await runBackendAutoFixes(req.params.id);
     res.json({ ok: true, fixed: actions.length, actions });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
   }
 });
 
-router.post('/fix-all', authenticateToken, requirePermission('settings', 'edit'), (_req, res) => {
+router.post('/fix-all', authenticateToken, requirePermission('settings', 'edit'), async (_req, res) => {
   try {
-    const actions = runBackendAutoFixes('all');
+    const actions = await runBackendAutoFixes('all');
     res.json({ ok: true, fixed: actions.length, actions, message: 'Tüm ajan otomatik düzeltmeleri uygulandı' });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
